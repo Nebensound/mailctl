@@ -67,12 +67,12 @@ There are no prebuilt binaries before 1.0.
 
 Each level includes everything below it. New accounts start at `read`.
 
-| Level | Allows |
-|---|---|
-| `read` | `folders`, `list`, `show`. Folders are opened with `EXAMINE`, so the server itself rejects changes; reading never sets `\Seen`. |
-| `flag` | + `mark-read` |
-| `organize` | + `move`, `create-folder` |
-| `send` | + `forward` (to the allow list only), including the copy in the sent folder |
+| Level      | Allows                                                                                                                          |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `read`     | `folders`, `list`, `show`. Folders are opened with `EXAMINE`, so the server itself rejects changes; reading never sets `\Seen`. |
+| `flag`     | + `mark-read`                                                                                                                   |
+| `organize` | + `move`, `create-folder`                                                                                                       |
+| `send`     | + `forward` (to the allow list only), including the copy in the sent folder                                                     |
 
 Forwarding has its own top level because it is the only action with an
 effect outside the mailbox and cannot be undone.
@@ -205,20 +205,20 @@ storing), `account remove -a NAME [--delete-password]`, and
 
 ## Commands
 
-| Command | Purpose |
-|---|---|
-| `accounts` | Configured accounts |
-| `folders -a A` | Folders with delimiter and selectability |
-| `list -a A [-f F] [-n 50] [--before UID] [--ndjson] [--all-folders]` | Mails newest first, paged by UID |
-| `show -a A [-f F] --uid U [--expect X] [--max-chars 4000]` | Text, recipients, attachments |
-| `mark-read -a A [-f F] --uid U --expect X [--dry-run]` | Set `\Seen` |
-| `move -a A [-f F] --uid U --expect X --to F2 [--mark-read] [--dry-run]` | Move within the account |
-| `create-folder -a A NAME [--dry-run]` | Create a folder |
-| `forward -a A [-f F] --uid U --expect X --to ADDR [--note T] [--dry-run]` | Forward with attachments |
-| `apply PLAN.json` (or `-`) | Many changes over one connection |
-| `ref MESSAGE-ID` | Mail reference, offline |
-| `account discover\|add\|test\|set-access\|set-password\|remove` | Account setup, see above |
-| `allowlist add\|remove ADDRESS` | Forward allow list |
+| Command                                                                   | Purpose                                  |
+| ------------------------------------------------------------------------- | ---------------------------------------- |
+| `accounts`                                                                | Configured accounts                      |
+| `folders -a A`                                                            | Folders with delimiter and selectability |
+| `list -a A [-f F] [-n 50] [--before UID] [--ndjson] [--all-folders]`      | Mails newest first, paged by UID         |
+| `show -a A [-f F] --uid U [--expect X] [--max-chars 4000]`                | Text, recipients, attachments            |
+| `mark-read -a A [-f F] --uid U --expect X [--dry-run]`                    | Set `\Seen`                              |
+| `move -a A [-f F] --uid U --expect X --to F2 [--mark-read] [--dry-run]`   | Move within the account                  |
+| `create-folder -a A NAME [--dry-run]`                                     | Create a folder                          |
+| `forward -a A [-f F] --uid U --expect X --to ADDR [--note T] [--dry-run]` | Forward with attachments                 |
+| `apply PLAN.json` (or `-`)                                                | Many changes over one connection         |
+| `ref MESSAGE-ID`                                                          | Mail reference, offline                  |
+| `account discover\|add\|test\|set-access\|set-password\|remove`           | Account setup, see above                 |
+| `allowlist add\|remove ADDRESS`                                           | Forward allow list                       |
 
 `list` fetches headers in chunks of 500 mails. With `--ndjson` it writes one
 JSON object per line (including `folder`) as soon as each chunk arrives, so a
@@ -241,10 +241,22 @@ then has an `error` field).
   "folder": "INBOX",
   "dry_run": false,
   "ops": [
-    {"op": "create_folder", "name": "Newsletters/New"},
-    {"op": "move", "uid": 1234, "expect": "3f9a1c07b2", "to": "Work/GitHub", "mark_read": true},
-    {"op": "mark_read", "uid": 1235, "expect": "<id@host>"},
-    {"op": "forward", "uid": 1236, "expect": "a1b2c3d4e5", "to": "accounting@example.com", "note": "Please book"}
+    { "op": "create_folder", "name": "Newsletters/New" },
+    {
+      "op": "move",
+      "uid": 1234,
+      "expect": "3f9a1c07b2",
+      "to": "Work/GitHub",
+      "mark_read": true
+    },
+    { "op": "mark_read", "uid": 1235, "expect": "<id@host>" },
+    {
+      "op": "forward",
+      "uid": 1236,
+      "expect": "a1b2c3d4e5",
+      "to": "accounting@example.com",
+      "note": "Please book"
+    }
   ]
 }
 ```
@@ -254,24 +266,49 @@ stop the rest.
 
 ## Development
 
-CI (`.github/workflows/ci.yml`) is self-contained so that anyone can reproduce
-it: fmt, clippy with warnings denied, tests on Linux and macOS, `cargo
-llvm-cov` with a 100% gate (see Coverage below), `cargo deny` for
-licenses and advisories, and a release build with a smoke test outside the
-source tree.
+The repository is checked, versioned and released by the central
+[pipeline](https://github.com/Nebensound/pipeline). Its declaration,
+`.nebensound/repo.toml`, names the workspace, checked as Rust, and the crate
+in `crates/mailctl`, packaged and published to crates.io; the caller
+`.github/workflows/nebensound.yml` is the only workflow. Every pull request
+shows `nebensound / Check`, which sums up these jobs:
+
+- the declaration read against the tree, and the version the merge would get;
+- the formatting of the Markdown, TOML, YAML and JSON files;
+- the Rust check: rustfmt, Clippy with warnings denied, the dependencies held
+  to the pipeline's policy with the exceptions in `rust-dependencies.toml`,
+  the tests, the documentation, a release build, a build with the oldest
+  supported Rust, the 100% coverage gate (see Coverage below) and the tests of
+  the packaged crate outside the source tree;
+- the build of the crate: packaged once, with the version of the run, and
+  tested from its package.
+
+The same checks run locally with the tool `nebensound-repo` of the release the
+caller pins (its binaries are attached to each
+[release of the pipeline](https://github.com/Nebensound/pipeline/releases)):
+
+```sh
+nebensound-repo check        # the declaration against the tree
+nebensound-repo run toml .   # likewise markdown, yaml and json
+nebensound-repo run rust .   # the whole Rust check, coverage included
+```
+
+For a quicker round while working, the steps of the Rust check one by one:
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --locked --all-features
-cargo +nightly-2026-11-14 llvm-cov --workspace --ignore-filename-regex '(testing\.rs|src/tests/)' \
+cargo +nightly-2026-11-14 llvm-cov --workspace \
   --fail-under-lines 100 --fail-under-regions 100 --fail-under-functions 100
-cargo build --release
 ```
+
+The manifest carries no version: a local build reports `0.0.0`, and the
+pipeline writes the version of the run into the manifest before it builds.
 
 Architecture: all decisions live in `service`, `plan` and `cli` and work
 against the `MailStore` and `MailSender` traits; tests run them against an
-in-memory mailbox (`testing.rs`). The adapters in `src/adapters/` only
+in-memory mailbox (`src/tests/testing.rs`). The adapters in `src/adapters/` only
 translate to IMAP, SMTP, files, environment and keychain.
 
 End-to-end tests (`src/tests/e2e.rs`) run the command line through the real
@@ -287,10 +324,12 @@ Microsoft 365 do.
 ## Coverage
 
 This project requires 100% test coverage of its production code (regions,
-lines and functions), measured with `cargo llvm-cov` on a pinned nightly
-(only the coverage job; everything else builds on stable). Unit tests
-live in `src/tests/` and the fakes in `src/testing.rs`; both are test code and
-are not counted.
+lines and functions), measured by the pipeline's Rust check with
+`cargo llvm-cov` on the nightly the pipeline pins (only for coverage;
+everything else builds with the toolchain of `rust-toolchain.toml`). Test
+code lives in `src/tests/`, the unit tests and the fakes
+(`src/tests/testing.rs`) alike, and `cargo llvm-cov` does not count files
+below a `tests/` folder.
 
 All decisions live in tested modules, including those the adapters need:
 `imap_wire` (reading LIST, FETCH, SEARCH, CAPABILITY and SELECT responses,
@@ -314,8 +353,9 @@ uncovered regions behind.
 What remains are thin wrappers that need the real network (server
 discovery), a terminal or the macOS `security` tool. Each is marked
 `#[cfg_attr(coverage_nightly, coverage(off))]` directly, with a
-`// Coverage:` comment giving the reason, and `main` is exercised by the
-release smoke test.
+`// Coverage:` comment giving the reason. So is `main`, which only hands the
+parsed arguments, the system backend and stdout to `cli::run`, the function
+the end-to-end tests drive.
 
 - **Risk:** a provider that behaves unlike the scripted profiles. Changes to
   the adapters get a live check against a real account before they are
@@ -329,48 +369,36 @@ command line, not a stable API; it can change in any release.
 
 ## Releasing
 
-Every merge into `main` that changes the shipped program publishes a release;
-nobody sets versions or pushes tags by hand.
+Every merge into `main` is a release, made by the pipeline: of the repository
+always, and of the crate when the merge changes a file in `crates/mailctl` or
+the declaration. Nobody sets a version or pushes a tag by hand.
 
-- The version is derived from [Conventional
-  Commits](https://www.conventionalcommits.org/) with
-  [semantic-version](https://github.com/PaulHatch/semantic-version), tags
-  `vX.Y.Z`: `feat:` releases a minor version, `!` after the type (`feat!:`,
-  `refactor(store)!:`) or a `BREAKING CHANGE:` footer a major version, `fix:`,
-  `perf:`, `deps:` (dependency updates change what `cargo install --locked`
-  builds) and any other type a patch version. `build:`, `ci:`, `docs:`,
-  `test:`, `chore:`, `style:` and `refactor:` release nothing on their own, as
-  usual for Conventional Commits; they go out with the next release. While the
-  major version is 0, everything moves one place, as Cargo treats `0.x`: `!`
-  releases a minor version (`0.1.0` → `0.2.0`), `feat:` and `fix:` a patch
-  version (`0.1.0` → `0.1.1`). The pull request title becomes the squash
-  commit on `main`, so it must carry the type; on the pull request the version
-  is derived from the branch commits, so at least one of them carries it too.
-- On a pull request, CI commits the derived version to `Cargo.toml` and
-  `Cargo.lock` on the branch and starts the checks again for that commit. A
-  version raised by hand is kept if it is higher; a version this job set
-  earlier is derived again and can go down. On `main`, CI only verifies
-  that the tree carries the derived version.
-- After all checks pass on `main`, CI publishes the crate to crates.io and
-  then creates the tag and the GitHub release on that commit. Both publishing
-  steps skip what already exists, so a failed release run is finished by
-  re-running it. It needs the secret `CARGO_REGISTRY_TOKEN` (a crates.io API
-  token with the `publish-update` and, for the first release, `publish-new`
-  scope, whose crate scope includes `mailctl`).
-- Pull requests from forks fail the version job: their version cannot be
-  committed. A maintainer brings such a change in through a branch of this
-  repository.
+- The version comes from the history, never from a file: the manifest carries
+  none, and the pipeline writes the version of the run into the checkout
+  before it builds, without committing it. The pull request shows in
+  `nebensound / Declare` the version its merge would get.
+- The title of the pull request becomes the squash commit on `main`, and its
+  [Conventional Commit](https://www.conventionalcommits.org/) type decides the
+  step. While the version is below `1.0.0`, `!` after the type (`feat!:`,
+  `refactor(store)!:`) or a `BREAKING CHANGE:` footer raises the minor
+  version (`0.1.3` → `0.2.0`), and every other change, `feat:` included, the
+  patch version (`0.1.3` → `0.1.4`). Every type counts, `docs:` and `ci:` as
+  well. From `1.0.0` on, `!` raises the major version and `feat:` the minor
+  one. The step to `1.0.0` is taken with `minimum-version` in the declaration.
+- After every check passed on `main`, the job `nebensound / Publish` tags the
+  commit, `vX.Y.Z` for the repository and `mailctl-vX.Y.Z` for the crate,
+  creates their GitHub releases and uploads to crates.io the very file the
+  build packaged and tested. It uses Trusted Publishing: a token that lives for the
+  one job, in the environment `stable`, and no stored token.
+- The releases up to `v0.1.2` were made before the switch; the first release
+  through the pipeline is `0.1.3`.
 
-Repository settings this relies on:
+Settings this relies on, outside the repository's files:
 
-- The ruleset on `main` requires the CI checks, at least `version`, with
-  "Require branches to be up to date before merging". A pull request opened
-  before another one was released then has to update its branch, which derives
-  its version again. Merge the next pull request only after the previous
-  release run has created its tag; until then the tag the derivation starts
-  from does not exist yet.
-- Optionally, the token lives in an environment limited to `main`, so branch
-  workflows cannot read it.
+- On crates.io, a Trusted Publishing configuration for `mailctl` that names
+  this repository, the workflow file `nebensound.yml` and the environment
+  `stable`.
+- In this repository, the environment `stable`, limited to the branch `main`.
 
 ## Status
 
