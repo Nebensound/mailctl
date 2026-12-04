@@ -515,7 +515,7 @@ fn flag_forwarded(store: &mut dyn MailStore, job: &ForwardJob<'_>) -> Result<(),
     }
 }
 
-/// Everything [`forward`] needs besides the connections.
+/// Everything [`forward()`] needs besides the connections.
 #[derive(Debug, Clone)]
 pub struct ForwardJob<'a> {
     /// Folder of the original.
