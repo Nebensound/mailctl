@@ -1,0 +1,39 @@
+#:schema https://raw.githubusercontent.com/Nebensound/pipeline/main/schemas/nebensound-declaration.json
+
+# The declaration of this repository: what it consists of and what the
+# pipeline does with it. Every field is described in
+# https://github.com/Nebensound/pipeline/blob/main/docs/declaration.md
+
+# The Cargo workspace: checked as Rust, its lockfile watched by Dependabot.
+[repo]
+audience = "public"
+# Above v0.1.2, the highest release the old tags record.
+minimum-version = "0.1.3"
+pipeline = "rust-workspace"
+
+# The crate mailctl, a library and a command-line tool: packaged, tested from
+# its package and published to crates.io.
+[component.mailctl]
+path = "crates/mailctl"
+# Above 0.1.2, the highest version of the crate on crates.io.
+minimum-version = "0.1.3"
+pipeline = "rust-library-public-package"
+
+# The licence texts are plain text that no check of the pipeline covers. These
+# entries go once the pipeline leaves such files unchecked by default
+# (Nebensound/pipeline#277).
+[[exclude]]
+path = "LICENSE-APACHE"
+reason = "The licence text, kept word for word as published."
+
+[[exclude]]
+path = "LICENSE-MIT"
+reason = "The licence text, kept word for word as published."
+
+[[exclude]]
+path = "crates/mailctl/LICENSE-APACHE"
+reason = "A link to the licence text at the root, so that the package carries it."
+
+[[exclude]]
+path = "crates/mailctl/LICENSE-MIT"
+reason = "A link to the licence text at the root, so that the package carries it."
