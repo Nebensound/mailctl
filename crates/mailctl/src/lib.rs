@@ -38,6 +38,7 @@ pub mod types;
 pub mod utf7;
 
 #[cfg(test)]
+#[path = "tests/testing.rs"]
 mod testing;
 
 #[cfg(test)]
