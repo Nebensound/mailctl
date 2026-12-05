@@ -4,6 +4,10 @@
 # pipeline does with it. Every field is described in
 # https://github.com/Nebensound/pipeline/blob/main/docs/declaration.md
 
+# Edition 2: a change to the root Cargo.toml or Cargo.lock also touches the
+# crate, so a Dependabot update of the lockfile releases it.
+edition = 2
+
 # The Cargo workspace: checked as Rust, its lockfile watched by Dependabot.
 [repo]
 audience = "public"
