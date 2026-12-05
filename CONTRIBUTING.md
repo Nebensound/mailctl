@@ -1,9 +1,12 @@
 # Contributing
 
 The checks, the architecture and the coverage rules are described in the
-README sections Development and Coverage; run all checks locally before you
-push. Commit messages and pull request titles follow Conventional Commits,
-which decide the next version (README section Versioning).
+README sections Development and Coverage. The repository is checked and
+released by the central pipeline; run its checks locally with
+`nebensound-repo` before you push, so that `nebensound / Check` finds nothing
+new. Commit messages and pull request titles follow Conventional Commits; the
+title of a pull request becomes the commit on `main` and decides the next
+version (README section Releasing).
 
 ## Live check against a real account
 

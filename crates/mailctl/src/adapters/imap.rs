@@ -4,7 +4,7 @@
 //! single-threaded tokio runtime, so the rest of mailctl stays synchronous.
 //!
 //! Commands whose answer `async-imap` streams (LIST, FETCH, STORE, SEARCH,
-//! EXPUNGE, CAPABILITY) go through [`command`] instead: those streams end at
+//! EXPUNGE, CAPABILITY) go through `command` instead: those streams end at
 //! the tagged status without looking at it, so a refused command would pass
 //! as an empty success. Sending a command and reading its answer share one
 //! error path: a command fails alike whether the connection breaks while it

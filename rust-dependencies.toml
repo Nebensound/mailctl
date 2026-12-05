@@ -1,0 +1,19 @@
+# The exceptions to the pipeline's policy for the dependencies of this
+# workspace: only permissive licences, no known vulnerability.
+
+# Temporary exceptions, tracked in #12. Both are "unmaintained" notices, not
+# vulnerabilities, and both crates come in only through async-imap; mailctl
+# uses neither itself. Remove an entry as soon as a released async-imap no
+# longer depends on that crate (check with `cargo tree -i <crate>`).
+[[advisory]]
+id = "RUSTSEC-2026-0543"
+reason = "chrono: async-imap parses INTERNALDATE with it; remove when async-imap drops chrono (#12)"
+
+[[advisory]]
+id = "RUSTSEC-2026-0441"
+reason = "pin-utils: removed in async-imap main (async-email/async-imap#155), remove with its next release (#12)"
+
+[[license]]
+package = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
+reason = "the root certificates ureq ships, under a permissive data licence; allowed here before the switch"
