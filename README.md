@@ -392,8 +392,9 @@ a version or pushes a tag by hand.
   creates their GitHub releases and uploads to crates.io the very file the
   build packaged and tested. It uses Trusted Publishing: a token that lives for the
   one job, in the environment `stable`, and no stored token.
-- The releases up to `v0.1.2` were made before the switch; the first release
-  through the pipeline is `0.1.3`.
+- The releases up to `v0.1.2` were made before the switch. The first releases
+  through the pipeline are `v0.1.4` of the repository and `0.1.4` of the crate;
+  `0.1.3` has no release.
 
 Settings this relies on, outside the repository's files:
 
