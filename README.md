@@ -370,8 +370,10 @@ command line, not a stable API; it can change in any release.
 ## Releasing
 
 Every merge into `main` is a release, made by the pipeline: of the repository
-always, and of the crate when the merge changes a file in `crates/mailctl` or
-the declaration. Nobody sets a version or pushes a tag by hand.
+always, and of the crate when the merge changes a file in `crates/mailctl`, the
+declaration, or the `Cargo.toml` or `Cargo.lock` at the root of the workspace.
+So a Dependabot update of the lockfile releases the crate as well. Nobody sets
+a version or pushes a tag by hand.
 
 - The version comes from the history, never from a file: the manifest carries
   none, and the pipeline writes the version of the run into the checkout
