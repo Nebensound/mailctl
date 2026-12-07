@@ -12,8 +12,3 @@ reason = "chrono: async-imap parses INTERNALDATE with it; remove when async-imap
 [[advisory]]
 id = "RUSTSEC-2026-0441"
 reason = "pin-utils: removed in async-imap main (async-email/async-imap#155), remove with its next release (#12)"
-
-[[license]]
-package = "webpki-root-certs"
-allow = ["CDLA-Permissive-2.0"]
-reason = "the root certificates ureq ships, under a permissive data licence; allowed here before the switch"

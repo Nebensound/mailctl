@@ -266,6 +266,9 @@ stop the rest.
 
 ## Development
 
+Changes follow the organization's
+[coding guidelines](https://github.com/Nebensound/coding-guidelines).
+
 The repository is checked, versioned and released by the central
 [pipeline](https://github.com/Nebensound/pipeline). Its declaration,
 `.nebensound/repo.toml`, names the workspace, checked as Rust, and the crate
