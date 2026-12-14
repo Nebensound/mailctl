@@ -227,8 +227,8 @@ picks single ones. It only reads: the folder is opened with `EXAMINE` and
 `\Seen` is not set. File names come from the mail and are untrusted, so only
 their last path component is kept, characters that are not allowed in file
 names are replaced and leading dots are dropped; without a usable name the
-file is called `attachment-N` with an extension for its type. An existing
-file is never overwritten: a taken name gets ` (2)`, ` (3)` and so on. Files
+file is called `attachment-N` with an extension for its type. An existing file
+is never overwritten: a taken name is numbered, as in `invoice (2).pdf`. Files
 are created readable only by the owner. The JSON lists each saved file with
 its path.
 
