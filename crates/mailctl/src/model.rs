@@ -227,8 +227,11 @@ pub fn attachments_of(raw: &RawMessage) -> Vec<AttachmentData> {
         .unwrap_or_default()
 }
 
-/// Longest file name, in characters, that [`file_name`] returns.
-pub const MAX_FILE_NAME: usize = 150;
+/// Longest file name, in bytes of UTF-8, that [`file_name`] and
+/// [`numbered_name`] return, the number included. File systems allow 255
+/// bytes per name; the rest is headroom, for example for macOS, which may
+/// store a name decomposed and so longer.
+pub const MAX_FILE_NAME_BYTES: usize = 200;
 
 /// A file name for an attachment that stays inside the target directory.
 ///
@@ -236,8 +239,8 @@ pub const MAX_FILE_NAME: usize = 150;
 /// component is kept, control characters and characters that are not
 /// allowed in file names on common systems are replaced, leading dots are
 /// dropped (no hidden files, no `..`), and the result is cut to
-/// [`MAX_FILE_NAME`] characters, keeping the extension. Without a usable
-/// name, `attachment-<index>` with an extension for the MIME type is used.
+/// [`MAX_FILE_NAME_BYTES`], keeping the extension. Without a usable name,
+/// `attachment-<index>` with an extension for the MIME type is used.
 #[must_use]
 pub fn file_name(attachment: &AttachmentData) -> String {
     let given = attachment
@@ -266,22 +269,7 @@ pub fn file_name(attachment: &AttachmentData) -> String {
             extension_for(&attachment.mime)
         );
     }
-    shorten(cleaned)
-}
-
-/// `name` cut to [`MAX_FILE_NAME`] characters, keeping a short extension.
-fn shorten(name: &str) -> String {
-    if name.chars().count() <= MAX_FILE_NAME {
-        return name.to_owned();
-    }
-    let extension = name
-        .rsplit_once('.')
-        .map(|(_, ext)| ext)
-        .filter(|ext| !ext.is_empty() && ext.chars().count() <= 10)
-        .map_or_else(String::new, |ext| format!(".{ext}"));
-    let keep = MAX_FILE_NAME.saturating_sub(extension.chars().count());
-    let stem: String = name.chars().take(keep).collect();
-    format!("{}{extension}", stem.trim_end_matches(['.', ' ']))
+    numbered_name(cleaned, 1)
 }
 
 /// File extension for a MIME type; `bin` for unknown types.
@@ -301,17 +289,47 @@ fn extension_for(mime: &str) -> &'static str {
     }
 }
 
-/// The candidate names for an attachment file: `name`, then `stem (2).ext`,
-/// `stem (3).ext` and so on, so an existing file is never overwritten.
+/// The name for the `attempt`-th try to save under `name`: `name` itself,
+/// then `stem (2).ext`, `stem (3).ext` and so on, so an existing file is
+/// never overwritten. The stem is cut at a character boundary so that the
+/// whole name, number and extension included, stays within
+/// [`MAX_FILE_NAME_BYTES`].
 #[must_use]
 pub fn numbered_name(name: &str, attempt: usize) -> String {
-    if attempt <= 1 {
-        return name.to_owned();
-    }
+    let number = if attempt <= 1 {
+        String::new()
+    } else {
+        format!(" ({attempt})")
+    };
+    let (stem, extension) = split_extension(name);
+    let room = MAX_FILE_NAME_BYTES.saturating_sub(number.len().saturating_add(extension.len()));
+    let stem = prefix_within(stem, room).trim_end_matches(['.', ' ']);
+    format!("{stem}{number}{extension}")
+}
+
+/// `name` split into stem and extension (with its dot). Only a short
+/// extension after a non-empty stem counts.
+fn split_extension(name: &str) -> (&str, &str) {
     match name.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() => format!("{stem} ({attempt}).{ext}"),
-        _ => format!("{name} ({attempt})"),
+        Some((stem, extension))
+            if !stem.is_empty() && (1..=10).contains(&extension.chars().count()) =>
+        {
+            name.split_at(stem.len())
+        }
+        _ => (name, ""),
     }
+}
+
+/// The longest prefix of `text` with at most `max` bytes that ends at a
+/// character boundary.
+fn prefix_within(text: &str, max: usize) -> &str {
+    let end = text
+        .char_indices()
+        .map(|(i, c)| i.saturating_add(c.len_utf8()))
+        .take_while(|&end| end <= max)
+        .last()
+        .unwrap_or(0);
+    text.split_at(end).0
 }
 
 #[cfg(test)]

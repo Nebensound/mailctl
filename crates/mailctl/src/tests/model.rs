@@ -243,17 +243,36 @@ fn file_names_stay_inside_the_directory() {
 }
 
 #[test]
-fn long_file_names_keep_their_extension() {
-    let long = format!("{}.pdf", "x".repeat(300));
-    let short = file_name(&attachment(1, Some(&long), "application/pdf"));
-    assert_eq!(short.chars().count(), MAX_FILE_NAME);
-    assert!(short.ends_with("x.pdf"));
+fn long_file_names_fit_in_bytes_and_keep_their_extension() {
+    // 84 three-byte characters: 88 characters, but 256 bytes with `.pdf`.
+    let wide = format!("{}.pdf", "\u{20ac}".repeat(84));
+    let name = file_name(&attachment(1, Some(&wide), "application/pdf"));
+    assert!(name.len() <= MAX_FILE_NAME_BYTES, "{}", name.len());
+    assert!(name.ends_with("\u{20ac}.pdf"));
+    for attempt in [2, 10, 1000] {
+        let numbered = numbered_name(&name, attempt);
+        assert!(
+            numbered.len() <= MAX_FILE_NAME_BYTES,
+            "{attempt}: {}",
+            numbered.len()
+        );
+        assert!(numbered.ends_with(&format!("\u{20ac} ({attempt}).pdf")));
+    }
+    // A name that just fits loses characters only once a number is added.
+    let fits = format!("{}.pdf", "\u{20ac}".repeat(65));
+    assert_eq!(file_name(&attachment(1, Some(&fits), "")), fits);
+    assert!(numbered_name(&fits, 2).len() <= MAX_FILE_NAME_BYTES);
+    // An overlong "extension" is part of the stem and is cut with it.
     let odd = format!("{}.{}", "y".repeat(200), "z".repeat(20));
     let cut = file_name(&attachment(1, Some(&odd), "application/pdf"));
-    assert_eq!(cut.chars().count(), MAX_FILE_NAME);
+    assert_eq!(cut.len(), MAX_FILE_NAME_BYTES);
     assert!(cut.chars().all(|c| c == 'y'));
-    let dotted = format!("{}. .pdf", "w".repeat(200));
-    assert!(!file_name(&attachment(1, Some(&dotted), "")).contains(". "));
+    // Dots and spaces at the cut are dropped.
+    let dotted = format!("{}. .pdf", "w".repeat(198));
+    assert_eq!(
+        file_name(&attachment(1, Some(&dotted), "")),
+        format!("{}.pdf", "w".repeat(196))
+    );
 }
 
 #[test]

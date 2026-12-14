@@ -155,9 +155,8 @@ impl Backend for SystemBackend {
 
     fn create_file(&self, path: &Path, bytes: &[u8]) -> Result<bool, Error> {
         let fail = |e: std::io::Error| Error::InvalidInput(format!("{}: {e}", path.display()));
-        if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir).map_err(fail)?;
-        }
+        // `create_dir_all` accepts the empty parent of a bare file name.
+        std::fs::create_dir_all(path.parent().unwrap_or(Path::new(""))).map_err(fail)?;
         let mut options = std::fs::OpenOptions::new();
         // `create_new` fails on any existing entry, a symlink included, so
         // nothing is overwritten and no link is followed.

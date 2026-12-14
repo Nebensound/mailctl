@@ -204,3 +204,22 @@ fn a_failed_write_removes_the_partial_file() -> Result<(), Error> {
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[test]
+fn long_multibyte_names_can_be_created_twice() -> Result<(), Error> {
+    let dir = scratch("wide")?;
+    let wide = crate::model::AttachmentData {
+        index: 1,
+        name: Some(format!("{}.pdf", "\u{20ac}".repeat(84))),
+        mime: "application/pdf".to_owned(),
+        bytes: Vec::new(),
+    };
+    let name = crate::model::file_name(&wide);
+    for attempt in 1..=2 {
+        let path = dir.join(crate::model::numbered_name(&name, attempt));
+        assert!(SystemBackend.create_file(&path, b"%PDF")?, "{attempt}");
+    }
+    assert_eq!(entries(&dir)?.len(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}

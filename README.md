@@ -226,11 +226,15 @@ storing), `account remove -a NAME [--delete-password]`, and
 picks single ones. It only reads: the folder is opened with `EXAMINE` and
 `\Seen` is not set. File names come from the mail and are untrusted, so only
 their last path component is kept, characters that are not allowed in file
-names are replaced and leading dots are dropped; without a usable name the
-file is called `attachment-N` with an extension for its type. An existing file
-is never overwritten: a taken name is numbered, as in `invoice (2).pdf`. Files
-are created readable only by the owner. The JSON lists each saved file with
-its path.
+names are replaced, leading dots are dropped and the name is cut to 200 bytes
+at a character boundary, keeping the extension; without a usable name the file
+is called `attachment-N` with an extension for its type. An existing file is
+never overwritten: a taken name is numbered, as in `invoice (2).pdf`, and the
+number counts toward the 200 bytes. Files are created readable only by the
+owner. The JSON lists each saved file with its path under `saved`. An
+attachment that cannot be saved (a full disk, say) does not stop the others:
+it is listed under `failed` with its index and the error, the command exits
+with 1, and a retry with `--index` for the failed ones duplicates nothing.
 
 ```sh
 mailctl attachments -a icloud --uid 1234 --expect 3f9a1c07b2 --out ~/Belege
@@ -246,8 +250,8 @@ one folder, so `--before` cannot be combined with `--all-folders`.
 mailctl list -a icloud --all-folders --ndjson -n 1000000 > icloud.ndjson
 ```
 
-Exit codes: `0` success, `1` some plan operations failed, `2` error (the JSON
-then has an `error` field).
+Exit codes: `0` success, `1` some plan operations or attachments failed, `2`
+error (the JSON then has an `error` field).
 
 ### Plan format
 

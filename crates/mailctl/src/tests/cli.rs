@@ -775,10 +775,117 @@ fn attachments_give_up_when_every_name_is_taken() -> Result<(), Error> {
             "1",
         ],
     )?;
-    assert_eq!(code, 2);
+    assert_eq!(code, 1);
     assert!(
-        at(&v, "/error").to_string().contains("no free file name"),
+        at(&v, "/failed/0/error")
+            .to_string()
+            .contains("no free file name"),
         "{v}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_failed_attachment_is_reported_with_the_saved_ones() -> Result<(), Error> {
+    // Backend calls: config, connect, then one file per attachment; the
+    // second file fails, as on a full disk.
+    let mut b = with_invoice();
+    b.fail_at = Some(3);
+    let args = ["attachments", "-a", "test", "--uid", "9", "--out", "/saved"];
+    let (v, code) = exec(&b, &args)?;
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(at(&v, "/saved/0/path"), "/saved/invoice.pdf");
+    assert_eq!(at(&v, "/saved/1"), &serde_json::Value::Null);
+    assert_eq!(at(&v, "/failed/0/index"), 2);
+    assert!(
+        at(&v, "/failed/0/error").to_string().contains("simulated"),
+        "{v}"
+    );
+    // The retry names only the failed attachment and duplicates nothing.
+    b.fail_at = None;
+    let (v, code) = exec(&b, &[&args[..], &["--index", "2"]].concat())?;
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(at(&v, "/saved/0/path"), "/saved/attachment-2.bin");
+    assert_eq!(at(&v, "/failed"), &serde_json::json!([]));
+    let files: Vec<PathBuf> = b.created.borrow().keys().cloned().collect();
+    assert_eq!(
+        files,
+        [
+            PathBuf::from("/saved/attachment-2.bin"),
+            PathBuf::from("/saved/invoice.pdf")
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_long_multibyte_attachment_name_is_saved_twice() -> Result<(), Error> {
+    let b = TestBackend::new();
+    let name = format!("{}.pdf", "\u{20ac}".repeat(84));
+    let body = format!(
+        "Message-ID: <wide@test>\r\nSubject: wide\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nx\r\n--b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename*=UTF-8''{}\r\n\r\npdf\r\n--b--\r\n",
+        name.replace('\u{20ac}', "%E2%82%AC")
+    );
+    if let Some(inbox) = b.store.borrow_mut().folders.get_mut("INBOX") {
+        inbox.push(FakeStore::raw_mail(9, body.into_bytes(), &[]));
+    }
+    let args = ["attachments", "-a", "test", "--uid", "9", "--out", "/saved"];
+    for attempt in 1..=2 {
+        let (v, code) = exec(&b, &args)?;
+        assert_eq!(code, 0, "{v}");
+        assert_eq!(at(&v, "/saved/0/name").as_str(), Some(name.as_str()));
+        let path = at(&v, "/saved/0/path")
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let file = Path::new(&path)
+            .file_name()
+            .map(std::ffi::OsStr::len)
+            .unwrap_or_default();
+        assert!(file <= model::MAX_FILE_NAME_BYTES, "{attempt}: {file}");
+        assert_eq!(path.ends_with(" (2).pdf"), attempt == 2, "{path}");
+    }
+    Ok(())
+}
+
+#[test]
+fn attachments_report_bad_input_and_connection_errors() -> Result<(), Error> {
+    let mut b = with_invoice();
+    for args in [
+        &["attachments", "-a", "nope", "--uid", "9", "--out", "/x"][..],
+        &[
+            "attachments",
+            "-a",
+            "test",
+            "--uid",
+            "9",
+            "--out",
+            "/x",
+            "--expect",
+            "",
+        ],
+        &[
+            "attachments",
+            "-a",
+            "test",
+            "-f",
+            "",
+            "--uid",
+            "9",
+            "--out",
+            "/x",
+        ],
+        &["attachments", "-a", "test", "--uid", "0", "--out", "/x"],
+    ] {
+        let (v, code) = exec(&b, args)?;
+        assert_eq!(code, 2, "{args:?}: {v}");
+    }
+    b.fail_connect = true;
+    let (v, code) = exec(
+        &b,
+        &["attachments", "-a", "test", "--uid", "9", "--out", "/x"],
+    )?;
+    assert_eq!(code, 2, "{v}");
+    assert!(b.created.borrow().is_empty());
     Ok(())
 }

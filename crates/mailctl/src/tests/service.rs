@@ -410,6 +410,9 @@ fn every_server_failure_aborts_the_operation() -> Result<(), Error> {
             show(s, &inbox, uid(2)?, Some(&by_id), 100).map(drop)
         })?,
         fails_cleanly_at_every_call(&fresh, &|s| {
+            attachments(s, &inbox, uid(2)?, Some(&by_id)).map(drop)
+        })?,
+        fails_cleanly_at_every_call(&fresh, &|s| {
             mark_read(s, &inbox, uid(2)?, &by_id, false).map(drop)
         })?,
         fails_cleanly_at_every_call(&fresh, &|s| {
@@ -434,7 +437,8 @@ fn every_server_failure_aborts_the_operation() -> Result<(), Error> {
             forward(s, &mut FakeSender::default(), &config, &job).map(drop)
         })?,
     ];
-    // list: select, uids, headers; show: select, headers, message; mark_read:
+    // list: select, uids, headers; show and attachments: select, headers,
+    // message; mark_read:
     // select, headers, flag, headers; move: folders, capability, select,
     // headers, (flag,) move, headers of the UID, and with a Message-ID
     // select, search, headers; create: folders, create, folders; forward: select,
@@ -442,7 +446,7 @@ fn every_server_failure_aborts_the_operation() -> Result<(), Error> {
     // uids) and select again, flag, headers, then in Sent the newer mails
     // (select, uids, headers) for a copy filed by the server, append, and the
     // newer mails again.
-    assert_eq!(calls, [3, 3, 4, 10, 6, 3, 17]);
+    assert_eq!(calls, [3, 3, 3, 4, 10, 6, 3, 17]);
     Ok(())
 }
 

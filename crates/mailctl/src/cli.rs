@@ -344,10 +344,19 @@ struct SavedAttachment {
 }
 
 #[derive(Serialize)]
+struct FailedAttachment {
+    index: usize,
+    name: Option<String>,
+    error: String,
+}
+
+#[derive(Serialize)]
 struct AttachmentsOutput {
     #[serde(flatten)]
     mail: MailSummary,
     saved: Vec<SavedAttachment>,
+    /// Attachments that could not be saved; retry them with `--index`.
+    failed: Vec<FailedAttachment>,
 }
 
 #[derive(Serialize)]
@@ -359,8 +368,8 @@ struct RefOutput {
 /// Runs a parsed command line and writes JSON to `out`. Never panics; errors
 /// become a one-line JSON object with an `error` field.
 ///
-/// Returns the process exit code: 0 success, 1 some plan operations failed,
-/// 2 error.
+/// Returns the process exit code: 0 success, 1 some plan operations or
+/// attachments failed, 2 error.
 pub fn run(cli: &Cli, backend: &dyn Backend, out: &mut dyn Write) -> u8 {
     match dispatch(cli, backend, out) {
         Ok(code) => code,
@@ -609,22 +618,44 @@ fn attachments(
             found.len()
         )));
     }
+    // Each attachment is saved on its own: one that fails does not hide the
+    // files already written, so a caller retries only the failed indices.
     let mut saved = Vec::new();
+    let mut failed = Vec::new();
     for attachment in found
         .into_iter()
         .filter(|a| indices.is_empty() || indices.contains(&a.index))
     {
-        let name = model::file_name(&attachment);
-        let path = save_new(backend, dir, &name, &attachment.bytes)?;
-        saved.push(SavedAttachment {
-            index: attachment.index,
-            size: attachment.bytes.len(),
-            name: attachment.name,
-            mime: attachment.mime,
-            path,
-        });
+        match save_new(
+            backend,
+            dir,
+            &model::file_name(&attachment),
+            &attachment.bytes,
+        ) {
+            Ok(path) => saved.push(SavedAttachment {
+                index: attachment.index,
+                size: attachment.bytes.len(),
+                name: attachment.name,
+                mime: attachment.mime,
+                path,
+            }),
+            Err(e) => failed.push(FailedAttachment {
+                index: attachment.index,
+                name: attachment.name,
+                error: e.to_string(),
+            }),
+        }
     }
-    emit(out, &AttachmentsOutput { mail, saved })
+    let some_failed = !failed.is_empty();
+    let code = emit(
+        out,
+        &AttachmentsOutput {
+            mail,
+            saved,
+            failed,
+        },
+    )?;
+    Ok(if some_failed { 1 } else { code })
 }
 
 /// Saves `bytes` as `dir/name`, or under the first free numbered name.
