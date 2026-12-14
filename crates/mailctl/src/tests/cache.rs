@@ -76,7 +76,7 @@ fn passes_everything_else_through() -> Result<(), Error> {
     assert_eq!(store.uids()?, vec![uid(2)?]);
     assert_eq!(store.headers(&[uid(2)?])?.len(), 1);
     assert!(store.message(uid(2)?)?.is_some());
-    store.add_flags(uid(2)?, &["\\Seen"])?;
+    store.add_flags(&[uid(2)?], &["\\Seen"])?;
     assert_eq!(
         store.find_message_id(&MessageId::parse("m2@test")?)?,
         vec![uid(2)?]
@@ -85,15 +85,15 @@ fn passes_everything_else_through() -> Result<(), Error> {
     assert_eq!(store.move_support()?, MoveSupport::Move);
     // Second call comes from the cache: a failing inner store is not asked.
     assert_eq!(store.move_support()?, MoveSupport::Move);
-    store.remove_flags(uid(2)?, &["\\Seen"])?;
-    store.copy_to(uid(2)?, &folder("Sent")?)?;
-    store.add_flags(uid(2)?, &[FLAG_DELETED])?;
+    store.remove_flags(&[uid(2)?], &["\\Seen"])?;
+    store.copy_to(&[uid(2)?], &folder("Sent")?)?;
+    store.add_flags(&[uid(2)?], &[FLAG_DELETED])?;
     assert_eq!(store.deleted_uids()?, vec![uid(2)?]);
-    store.expunge_uid(uid(2)?)?;
+    store.expunge_uids(&[uid(2)?])?;
     store.expunge_all_deleted()?;
     assert!(store.uids()?.is_empty());
     assert_eq!(
-        store.move_to(uid(2)?, &folder("Sent")?),
+        store.move_to(&[uid(2)?], &folder("Sent")?),
         Err(Error::NotFound(2))
     );
     Ok(())

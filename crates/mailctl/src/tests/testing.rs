@@ -287,7 +287,7 @@ impl MailStore for FakeStore {
             }))
     }
 
-    fn add_flags(&mut self, uid: Uid, flags: &[&str]) -> Result<(), Error> {
+    fn add_flags(&mut self, uids: &[Uid], flags: &[&str]) -> Result<(), Error> {
         self.check()?;
         self.mutate()?;
         if self.ignore_flags {
@@ -300,7 +300,11 @@ impl MailStore for FakeStore {
         {
             m.flags.push(FLAG_DELETED.to_owned());
         }
-        if let Some(m) = self.current()?.iter_mut().find(|m| m.uid == uid.get()) {
+        for m in self
+            .current()?
+            .iter_mut()
+            .filter(|m| uids.iter().any(|u| u.get() == m.uid))
+        {
             for flag in flags
                 .iter()
                 .filter(|f| keep_keywords || f.starts_with('\\'))
@@ -313,10 +317,14 @@ impl MailStore for FakeStore {
         Ok(())
     }
 
-    fn remove_flags(&mut self, uid: Uid, flags: &[&str]) -> Result<(), Error> {
+    fn remove_flags(&mut self, uids: &[Uid], flags: &[&str]) -> Result<(), Error> {
         self.check()?;
         self.mutate()?;
-        if let Some(m) = self.current()?.iter_mut().find(|m| m.uid == uid.get()) {
+        for m in self
+            .current()?
+            .iter_mut()
+            .filter(|m| uids.iter().any(|u| u.get() == m.uid))
+        {
             m.flags.retain(|f| !flags.contains(&f.as_str()));
         }
         Ok(())
@@ -327,20 +335,26 @@ impl MailStore for FakeStore {
         Ok(self.move_support)
     }
 
-    fn copy_to(&mut self, uid: Uid, target: &MailboxName) -> Result<(), Error> {
+    fn copy_to(&mut self, uids: &[Uid], target: &MailboxName) -> Result<(), Error> {
         self.check()?;
         self.mutate()?;
-        let Some(mut copy) = self.current()?.iter().find(|m| m.uid == uid.get()).cloned() else {
-            return Err(Error::NotFound(uid.get()));
-        };
+        let mut copies = Vec::new();
+        for uid in uids {
+            let Some(copy) = self.current()?.iter().find(|m| m.uid == uid.get()).cloned() else {
+                return Err(Error::NotFound(uid.get()));
+            };
+            copies.push(copy);
+        }
         if self.lose_copies {
             return Ok(());
         }
-        copy.uid = self.next();
-        self.folders
-            .get_mut(target.as_str())
-            .ok_or_else(|| Error::Store(format!("no such folder {target}")))?
-            .push(copy);
+        for mut copy in copies {
+            copy.uid = self.next();
+            self.folders
+                .get_mut(target.as_str())
+                .ok_or_else(|| Error::Store(format!("no such folder {target}")))?
+                .push(copy);
+        }
         Ok(())
     }
 
@@ -354,11 +368,12 @@ impl MailStore for FakeStore {
             .collect())
     }
 
-    fn expunge_uid(&mut self, uid: Uid) -> Result<(), Error> {
+    fn expunge_uids(&mut self, uids: &[Uid]) -> Result<(), Error> {
         self.check()?;
         self.mutate()?;
-        self.current()?
-            .retain(|m| m.uid != uid.get() || !m.flags.iter().any(|f| f == FLAG_DELETED));
+        self.current()?.retain(|m| {
+            !uids.iter().any(|u| u.get() == m.uid) || !m.flags.iter().any(|f| f == FLAG_DELETED)
+        });
         Ok(())
     }
 
@@ -370,25 +385,30 @@ impl MailStore for FakeStore {
         Ok(())
     }
 
-    fn move_to(&mut self, uid: Uid, target: &MailboxName) -> Result<(), Error> {
+    fn move_to(&mut self, uids: &[Uid], target: &MailboxName) -> Result<(), Error> {
         self.check()?;
         self.mutate()?;
         if self.stuck_moves {
             return Ok(());
         }
-        let source = self.current()?;
-        let Some(pos) = source.iter().position(|m| m.uid == uid.get()) else {
-            return Err(Error::NotFound(uid.get()));
-        };
-        let mut moved = source.remove(pos);
+        let mut moved = Vec::new();
+        for uid in uids {
+            let source = self.current()?;
+            let Some(pos) = source.iter().position(|m| m.uid == uid.get()) else {
+                return Err(Error::NotFound(uid.get()));
+            };
+            moved.push(source.remove(pos));
+        }
         if self.lose_moves {
             return Ok(());
         }
-        moved.uid = self.next();
-        self.folders
-            .get_mut(target.as_str())
-            .ok_or_else(|| Error::Store(format!("no such folder {target}")))?
-            .push(moved);
+        for mut mail in moved {
+            mail.uid = self.next();
+            self.folders
+                .get_mut(target.as_str())
+                .ok_or_else(|| Error::Store(format!("no such folder {target}")))?
+                .push(mail);
+        }
         Ok(())
     }
 
@@ -460,29 +480,29 @@ impl MailStore for Shared {
     fn message(&mut self, uid: Uid) -> Result<Option<RawMessage>, Error> {
         self.0.borrow_mut().message(uid)
     }
-    fn add_flags(&mut self, uid: Uid, flags: &[&str]) -> Result<(), Error> {
-        self.0.borrow_mut().add_flags(uid, flags)
+    fn add_flags(&mut self, uids: &[Uid], flags: &[&str]) -> Result<(), Error> {
+        self.0.borrow_mut().add_flags(uids, flags)
     }
-    fn remove_flags(&mut self, uid: Uid, flags: &[&str]) -> Result<(), Error> {
-        self.0.borrow_mut().remove_flags(uid, flags)
+    fn remove_flags(&mut self, uids: &[Uid], flags: &[&str]) -> Result<(), Error> {
+        self.0.borrow_mut().remove_flags(uids, flags)
     }
     fn move_support(&mut self) -> Result<MoveSupport, Error> {
         self.0.borrow_mut().move_support()
     }
-    fn copy_to(&mut self, uid: Uid, target: &MailboxName) -> Result<(), Error> {
-        self.0.borrow_mut().copy_to(uid, target)
+    fn copy_to(&mut self, uids: &[Uid], target: &MailboxName) -> Result<(), Error> {
+        self.0.borrow_mut().copy_to(uids, target)
     }
     fn deleted_uids(&mut self) -> Result<Vec<Uid>, Error> {
         self.0.borrow_mut().deleted_uids()
     }
-    fn expunge_uid(&mut self, uid: Uid) -> Result<(), Error> {
-        self.0.borrow_mut().expunge_uid(uid)
+    fn expunge_uids(&mut self, uids: &[Uid]) -> Result<(), Error> {
+        self.0.borrow_mut().expunge_uids(uids)
     }
     fn expunge_all_deleted(&mut self) -> Result<(), Error> {
         self.0.borrow_mut().expunge_all_deleted()
     }
-    fn move_to(&mut self, uid: Uid, target: &MailboxName) -> Result<(), Error> {
-        self.0.borrow_mut().move_to(uid, target)
+    fn move_to(&mut self, uids: &[Uid], target: &MailboxName) -> Result<(), Error> {
+        self.0.borrow_mut().move_to(uids, target)
     }
     fn find_message_id(&mut self, id: &MessageId) -> Result<Vec<Uid>, Error> {
         self.0.borrow_mut().find_message_id(id)

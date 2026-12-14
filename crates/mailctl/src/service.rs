@@ -1,6 +1,8 @@
 //! All decisions: listing, verifying and changing mail. Works on the traits from
 //! [`crate::store`] only.
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 
 use crate::config::Config;
@@ -121,7 +123,12 @@ fn open(store: &mut dyn MailStore, folder: &MailboxName, dry_run: bool) -> Resul
 
 /// Checks that the mail at `uid` in the selected folder is the expected one.
 fn verify(store: &mut dyn MailStore, uid: Uid, expect: &Expect) -> Result<MailSummary, Error> {
-    let summary = model::summary_from_header(&header_of(store, uid)?);
+    identify(&header_of(store, uid)?, expect)
+}
+
+/// Checks that `header` belongs to the expected mail.
+fn identify(header: &RawHeader, expect: &Expect) -> Result<MailSummary, Error> {
+    let summary = model::summary_from_header(header);
     let matches = match expect {
         Expect::MessageId(id) => summary.message_id.as_ref() == Some(id),
         Expect::Ref(r) => &summary.mail_ref == r,
@@ -142,7 +149,7 @@ fn verify(store: &mut dyn MailStore, uid: Uid, expect: &Expect) -> Result<MailSu
             Expect::Ref(r) => (r.to_string(), summary.mail_ref.to_string()),
         };
         Err(Error::MessageIdMismatch {
-            uid: uid.get(),
+            uid: header.uid.get(),
             expected,
             found,
         })
@@ -183,7 +190,7 @@ pub fn mark_read(
     let mail = verify(store, uid, expect)?;
     let mut confirmed = false;
     if !dry_run {
-        store.add_flags(uid, &[FLAG_SEEN])?;
+        store.add_flags(&[uid], &[FLAG_SEEN])?;
         if !has_flag(&header_of(store, uid)?.flags, FLAG_SEEN) {
             return Err(Error::NotConfirmed(format!("\\Seen not set on UID {uid}")));
         }
@@ -315,10 +322,10 @@ pub fn move_mail(
     let mut confirmed = false;
     if !dry_run {
         if mark_read_first {
-            store.add_flags(uid, &[FLAG_SEEN])?;
+            store.add_flags(&[uid], &[FLAG_SEEN])?;
         }
         match copy_id {
-            None => store.move_to(uid, target)?,
+            None => store.move_to(&[uid], target)?,
             Some(id) => {
                 let flag = mark_read_first.then_some(FLAG_SEEN);
                 move_by_copy(store, folder, uid, id, target, flag, support)?;
@@ -397,7 +404,7 @@ fn move_by_copy(
     // UIDs only grow within a folder, so the copy is above everything before.
     let before = newest_uid(store, target)?;
     store.select(folder)?;
-    store.copy_to(uid, target)?;
+    store.copy_to(&[uid], target)?;
     let Some(copy) = newest_with_id_above(store, target, id, before)? else {
         return Err(Error::NotConfirmed(format!(
             "no new copy of {id} in {target}"
@@ -411,18 +418,309 @@ fn move_by_copy(
         )));
     }
     store.select(folder)?;
-    store.add_flags(uid, &[FLAG_DELETED])?;
+    store.add_flags(&[uid], &[FLAG_DELETED])?;
     if support == MoveSupport::CopyUidExpunge {
-        return store.expunge_uid(uid);
+        return store.expunge_uids(&[uid]);
     }
     // Checked before the copy; checked again right before EXPUNGE in case
     // another client marked a mail in between.
     let deleted = store.deleted_uids()?;
     if deleted != [uid] {
-        store.remove_flags(uid, &[FLAG_DELETED])?;
+        store.remove_flags(&[uid], &[FLAG_DELETED])?;
         return Err(Error::Partial(format!(
             "copied to {target}, but the original stays in {folder}: another mail there was marked deleted meanwhile, so EXPUNGE would remove it too"
         )));
+    }
+    store.expunge_all_deleted()
+}
+
+/// Moves several mails from `folder` to `target` with one command per step
+/// instead of one round of commands per mail, optionally marking them read
+/// first. The checks are those of [`move_mail`], made for the whole batch:
+/// every mail is identified before anything changes, a copy is only taken as
+/// filed when it arrived in the target as a new mail with the same
+/// `Message-ID` (and `\Seen` when asked), and an original is only removed
+/// once its own copy is there. Mails whose check fails stay where they are
+/// and get their own error; the others are moved.
+///
+/// The result has one entry per item, in order. A server error or a check
+/// that concerns the whole folder (another mail marked `\Deleted` on a
+/// server that can only `EXPUNGE` everything) fails every item.
+pub fn move_mails(
+    store: &mut dyn MailStore,
+    folder: &MailboxName,
+    items: &[(Uid, Expect)],
+    target: &MailboxName,
+    mark_read_first: bool,
+    dry_run: bool,
+) -> Vec<Result<ActionReport, Error>> {
+    move_batch(store, folder, items, target, mark_read_first, dry_run)
+        .unwrap_or_else(|e| items.iter().map(|_| Err(e.clone())).collect())
+}
+
+/// The state of one mail of a batch move.
+enum Step {
+    /// Identified and still to be moved.
+    Ready(MailSummary),
+    /// Failed; nothing was changed for this mail.
+    Failed(Error),
+    /// Done; the report says whether the move is confirmed.
+    Done(ActionReport),
+}
+
+fn move_batch(
+    store: &mut dyn MailStore,
+    folder: &MailboxName,
+    items: &[(Uid, Expect)],
+    target: &MailboxName,
+    mark_read_first: bool,
+    dry_run: bool,
+) -> Result<Vec<Result<ActionReport, Error>>, Error> {
+    require_folder(store, target)?;
+    let support = store.move_support()?;
+    // UIDs only grow within a folder: what arrives above this is new.
+    let before = if dry_run {
+        None
+    } else {
+        newest_uid(store, target)?
+    };
+    open(store, folder, dry_run)?;
+    let uids: Vec<Uid> = items.iter().map(|(uid, _)| *uid).collect();
+    let mut headers = HashMap::new();
+    for part in uids.chunks(FETCH_CHUNK) {
+        headers.extend(store.headers(part)?.into_iter().map(|h| (h.uid, h)));
+    }
+    let mut steps: Vec<Step> = items
+        .iter()
+        .map(|(uid, expect)| {
+            let checked = headers
+                .get(uid)
+                .ok_or(Error::NotFound(uid.get()))
+                .and_then(|h| identify(h, expect))
+                .and_then(|mail| {
+                    // Without MOVE the copy is identified by Message-ID.
+                    if support != MoveSupport::Move && mail.message_id.is_none() {
+                        Err(Error::MoveUnsupported)
+                    } else {
+                        Ok(mail)
+                    }
+                });
+            checked.map_or_else(Step::Failed, Step::Ready)
+        })
+        .collect();
+    let ready: Vec<Uid> = ready_uids(&steps);
+    if support == MoveSupport::CopyExpunge && !ready.is_empty() {
+        // A plain EXPUNGE would remove every marked mail, not only ours.
+        let count = store
+            .deleted_uids()?
+            .into_iter()
+            .filter(|d| !ready.contains(d))
+            .count();
+        if count > 0 {
+            return Err(Error::OthersMarkedDeleted {
+                folder: folder.to_string(),
+                count,
+            });
+        }
+    }
+    if !dry_run && !ready.is_empty() {
+        move_ready(
+            store,
+            &mut steps,
+            &ready,
+            &Batch {
+                folder,
+                target,
+                support,
+                before,
+                mark_read_first,
+            },
+        )?;
+    }
+    Ok(steps
+        .into_iter()
+        .map(|step| match step {
+            Step::Ready(mail) => Ok(ActionReport {
+                op: "move",
+                mail: Some(mail),
+                target: Some(target.to_string()),
+                dry_run,
+                confirmed: false,
+            }),
+            Step::Failed(e) => Err(e),
+            Step::Done(report) => Ok(report),
+        })
+        .collect())
+}
+
+/// UIDs of the mails still to be moved.
+fn ready_uids(steps: &[Step]) -> Vec<Uid> {
+    steps
+        .iter()
+        .filter_map(|step| match step {
+            Step::Ready(mail) => Some(mail.uid),
+            Step::Failed(_) | Step::Done(_) => None,
+        })
+        .collect()
+}
+
+/// Where a batch goes and how.
+struct Batch<'a> {
+    folder: &'a MailboxName,
+    target: &'a MailboxName,
+    support: MoveSupport,
+    /// Highest UID in the target before the batch.
+    before: Option<Uid>,
+    mark_read_first: bool,
+}
+
+/// Moves the ready mails and settles each step.
+fn move_ready(
+    store: &mut dyn MailStore,
+    steps: &mut [Step],
+    ready: &[Uid],
+    batch: &Batch<'_>,
+) -> Result<(), Error> {
+    if batch.mark_read_first {
+        store.add_flags(ready, &[FLAG_SEEN])?;
+    }
+    if batch.support == MoveSupport::Move {
+        store.move_to(ready, batch.target)?;
+    } else {
+        store.copy_to(ready, batch.target)?;
+    }
+    // The copies (or the moved mails) that arrived, by Message-ID.
+    let flag = batch.mark_read_first.then_some(FLAG_SEEN);
+    let mut arrived: HashMap<MessageId, usize> = HashMap::new();
+    for header in arrivals(store, batch.target, batch.before)? {
+        if flag.is_none_or(|f| has_flag(&header.flags, f))
+            && let Some(id) = model::summary_from_header(&header).message_id
+        {
+            let count = arrived.entry(id).or_insert(0);
+            *count = count.saturating_add(1);
+        }
+    }
+    for step in steps.iter_mut() {
+        if let Step::Ready(mail) = step {
+            *step = settle_arrival(mail, &mut arrived, batch);
+        }
+    }
+    store.select(batch.folder)?;
+    if batch.support != MoveSupport::Move {
+        remove_originals(store, steps, batch)?;
+    }
+    // Whatever is still in the source was not moved.
+    let left: Vec<Uid> = store
+        .headers(&moved_uids(steps))?
+        .into_iter()
+        .map(|h| h.uid)
+        .collect();
+    for step in steps.iter_mut() {
+        if let Step::Done(report) = step
+            && report.mail.as_ref().is_some_and(|m| left.contains(&m.uid))
+        {
+            let uid = report.mail.as_ref().map_or(0, |m| m.uid.get());
+            *step = Step::Failed(Error::NotConfirmed(format!(
+                "UID {uid} still in {}",
+                batch.folder
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Whether the mail arrived in the target: one new mail with its
+/// `Message-ID` is taken for it. Without a `Message-ID` (only with MOVE) it
+/// cannot be found again, so the move stays unconfirmed.
+fn settle_arrival(
+    mail: &MailSummary,
+    arrived: &mut HashMap<MessageId, usize>,
+    batch: &Batch<'_>,
+) -> Step {
+    let report = |confirmed| ActionReport {
+        op: "move",
+        mail: Some(mail.clone()),
+        target: Some(batch.target.to_string()),
+        dry_run: false,
+        confirmed,
+    };
+    let Some(id) = &mail.message_id else {
+        return Step::Done(report(false));
+    };
+    match arrived.get_mut(id).filter(|n| **n > 0) {
+        Some(count) => {
+            *count = count.saturating_sub(1);
+            Step::Done(report(true))
+        }
+        None => Step::Failed(Error::NotConfirmed(if batch.support == MoveSupport::Move {
+            format!("{id} not found in {}", batch.target)
+        } else {
+            format!("no new copy of {id} in {}", batch.target)
+        })),
+    }
+}
+
+/// UIDs of the mails reported as moved.
+fn moved_uids(steps: &[Step]) -> Vec<Uid> {
+    steps
+        .iter()
+        .filter_map(|step| match step {
+            Step::Done(report) => report.mail.as_ref().map(|m| m.uid),
+            Step::Ready(_) | Step::Failed(_) => None,
+        })
+        .collect()
+}
+
+/// Mails that arrived in `target` above `before`.
+fn arrivals(
+    store: &mut dyn MailStore,
+    target: &MailboxName,
+    before: Option<Uid>,
+) -> Result<Vec<RawHeader>, Error> {
+    store.select(target)?;
+    let newer: Vec<Uid> = store
+        .uids()?
+        .into_iter()
+        .filter(|&u| Some(u) > before)
+        .collect();
+    let mut headers = Vec::new();
+    for part in newer.chunks(FETCH_CHUNK) {
+        headers.extend(store.headers(part)?);
+    }
+    Ok(headers)
+}
+
+/// Removes the originals whose copies arrived, with the source selected.
+/// Without `UIDPLUS` the plain `EXPUNGE` only runs when exactly these mails
+/// are marked; otherwise the marks are taken back and the originals stay.
+fn remove_originals(
+    store: &mut dyn MailStore,
+    steps: &mut [Step],
+    batch: &Batch<'_>,
+) -> Result<(), Error> {
+    let copied = moved_uids(steps);
+    if copied.is_empty() {
+        return Ok(());
+    }
+    store.add_flags(&copied, &[FLAG_DELETED])?;
+    if batch.support == MoveSupport::CopyUidExpunge {
+        return store.expunge_uids(&copied);
+    }
+    let mut deleted = store.deleted_uids()?;
+    deleted.sort_unstable();
+    let mut ours = copied.clone();
+    ours.sort_unstable();
+    if deleted != ours {
+        store.remove_flags(&copied, &[FLAG_DELETED])?;
+        for step in steps.iter_mut() {
+            if let Step::Done(_) = step {
+                *step = Step::Failed(Error::Partial(format!(
+                    "copied to {}, but the original stays in {}: another mail there was marked deleted meanwhile, so EXPUNGE would remove it too",
+                    batch.target, batch.folder
+                )));
+            }
+        }
+        return Ok(());
     }
     store.expunge_all_deleted()
 }
@@ -504,7 +802,7 @@ fn copy_unless_filed(
 }
 
 fn flag_forwarded(store: &mut dyn MailStore, job: &ForwardJob<'_>) -> Result<(), Error> {
-    store.add_flags(job.uid, &[FLAG_FORWARDED])?;
+    store.add_flags(&[job.uid], &[FLAG_FORWARDED])?;
     if has_flag(&header_of(store, job.uid)?.flags, FLAG_FORWARDED) {
         Ok(())
     } else {

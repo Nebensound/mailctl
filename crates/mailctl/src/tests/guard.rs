@@ -22,17 +22,17 @@ fn guarded(access: Access) -> (GuardedStore, Rc<RefCell<FakeStore>>) {
 /// Calls every changing operation once and reports which ones were let through.
 fn try_all(store: &mut GuardedStore) -> Result<[bool; 8], Error> {
     store.select(&folder("INBOX")?)?;
-    let flag = store.add_flags(uid(2)?, &["\\Seen"]).is_ok();
-    let unflag = store.remove_flags(uid(2)?, &["\\Seen"]).is_ok();
+    let flag = store.add_flags(&[uid(2)?], &["\\Seen"]).is_ok();
+    let unflag = store.remove_flags(&[uid(2)?], &["\\Seen"]).is_ok();
     let create = store.create_folder(&folder("New")?).is_ok();
     let append = store
         .append(&folder("Sent")?, b"Subject: x\r\n\r\n", &[])
         .is_ok();
     store.select(&folder("INBOX")?)?;
-    let copy = store.copy_to(uid(2)?, &folder("Work/GitHub")?).is_ok();
-    let expunge_one = store.expunge_uid(uid(9)?).is_ok();
+    let copy = store.copy_to(&[uid(2)?], &folder("Work/GitHub")?).is_ok();
+    let expunge_one = store.expunge_uids(&[uid(9)?]).is_ok();
     let expunge_all = store.expunge_all_deleted().is_ok();
-    let moved = store.move_to(uid(2)?, &folder("Work/GitHub")?).is_ok();
+    let moved = store.move_to(&[uid(2)?], &folder("Work/GitHub")?).is_ok();
     Ok([
         flag,
         unflag,
@@ -88,7 +88,7 @@ fn each_level_unlocks_exactly_its_operations() -> Result<(), Error> {
     }
     let (mut store, _) = guarded(Access::Flag);
     assert!(matches!(
-        store.move_to(uid(2)?, &folder("Work/GitHub")?),
+        store.move_to(&[uid(2)?], &folder("Work/GitHub")?),
         Err(Error::AccessDenied {
             needed: "organize",
             granted: "flag",

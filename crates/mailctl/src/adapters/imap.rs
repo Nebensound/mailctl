@@ -196,13 +196,17 @@ impl ImapStore {
         })
     }
 
-    /// Changes the flags of one mail with `UID STORE`; `operation` is
-    /// `+FLAGS.SILENT` or `-FLAGS.SILENT`.
-    fn store_flags(&mut self, uid: Uid, operation: &str, flags: &[&str]) -> Result<(), Error> {
+    /// Changes the flags of the given mails with one `UID STORE`;
+    /// `operation` is `+FLAGS.SILENT` or `-FLAGS.SILENT`.
+    fn store_flags(&mut self, uids: &[Uid], operation: &str, flags: &[&str]) -> Result<(), Error> {
         let Self {
             driver, session, ..
         } = self;
-        let text = format!("UID STORE {uid} {operation} {}", flag_list(flags));
+        let text = format!(
+            "UID STORE {} {operation} {}",
+            uid_set(uids),
+            flag_list(flags)
+        );
         driver.run(command(session, &text, |_| ()))
     }
 }
@@ -326,12 +330,12 @@ impl MailStore for ImapStore {
             }))
     }
 
-    fn add_flags(&mut self, uid: Uid, flags: &[&str]) -> Result<(), Error> {
-        self.store_flags(uid, "+FLAGS.SILENT", flags)
+    fn add_flags(&mut self, uids: &[Uid], flags: &[&str]) -> Result<(), Error> {
+        self.store_flags(uids, "+FLAGS.SILENT", flags)
     }
 
-    fn remove_flags(&mut self, uid: Uid, flags: &[&str]) -> Result<(), Error> {
-        self.store_flags(uid, "-FLAGS.SILENT", flags)
+    fn remove_flags(&mut self, uids: &[Uid], flags: &[&str]) -> Result<(), Error> {
+        self.store_flags(uids, "-FLAGS.SILENT", flags)
     }
 
     fn move_support(&mut self) -> Result<MoveSupport, Error> {
@@ -352,13 +356,13 @@ impl MailStore for ImapStore {
         })
     }
 
-    fn copy_to(&mut self, uid: Uid, target: &MailboxName) -> Result<(), Error> {
+    fn copy_to(&mut self, uids: &[Uid], target: &MailboxName) -> Result<(), Error> {
         let Self {
             driver, session, ..
         } = self;
         driver.run(async {
             session
-                .uid_copy(uid.to_string(), utf7::encode(target.as_str()))
+                .uid_copy(uid_set(uids), utf7::encode(target.as_str()))
                 .await
                 .map_err(store_err)
         })
@@ -371,11 +375,12 @@ impl MailStore for ImapStore {
         driver.run(search(session, "DELETED"))
     }
 
-    fn expunge_uid(&mut self, uid: Uid) -> Result<(), Error> {
+    fn expunge_uids(&mut self, uids: &[Uid]) -> Result<(), Error> {
         let Self {
             driver, session, ..
         } = self;
-        driver.run(command(session, &format!("UID EXPUNGE {uid}"), |_| ()))
+        let text = format!("UID EXPUNGE {}", uid_set(uids));
+        driver.run(command(session, &text, |_| ()))
     }
 
     fn expunge_all_deleted(&mut self) -> Result<(), Error> {
@@ -385,13 +390,13 @@ impl MailStore for ImapStore {
         driver.run(command(session, "EXPUNGE", |_| ()))
     }
 
-    fn move_to(&mut self, uid: Uid, target: &MailboxName) -> Result<(), Error> {
+    fn move_to(&mut self, uids: &[Uid], target: &MailboxName) -> Result<(), Error> {
         let Self {
             driver, session, ..
         } = self;
         driver.run(async {
             session
-                .uid_mv(uid.to_string(), utf7::encode(target.as_str()))
+                .uid_mv(uid_set(uids), utf7::encode(target.as_str()))
                 .await
                 .map_err(store_err)
         })

@@ -514,6 +514,53 @@ fn apply_runs_a_plan_over_one_connection() -> Result<(), String> {
 }
 
 #[test]
+fn apply_moves_consecutive_mails_with_one_command_per_step() -> Result<(), String> {
+    for (profile, e2e) in [
+        ("dovecot", E2e::dovecot()?),
+        ("icloud", E2e::icloud()?),
+        ("rfc3501", E2e::rfc3501()?),
+    ] {
+        let mut e2e = e2e;
+        let archive = if profile == "dovecot" {
+            "INBOX.Archive"
+        } else {
+            "Archive"
+        };
+        e2e.add("INBOX", "a@example.com", "One", &[])?;
+        e2e.add("INBOX", "b@example.com", "Two", &[])?;
+        e2e.add("INBOX", "c@example.com", "Three", &[])?;
+        e2e.plan = format!(
+            r#"{{"account": "mail", "ops": [
+                {{"op": "move", "uid": 1, "expect": "a@example.com", "to": "{archive}", "mark_read": true}},
+                {{"op": "move", "uid": 2, "expect": "x@example.com", "to": "{archive}", "mark_read": true}},
+                {{"op": "move", "uid": 3, "expect": "c@example.com", "to": "{archive}", "mark_read": true}}
+            ]}}"#
+        );
+        let (out, code) = e2e.run(&["apply", "plan.json"])?;
+        assert_ne!(
+            code, 0,
+            "{profile}: one mail is not the expected one: {out}"
+        );
+        assert_eq!(e2e.ids("INBOX")?, ["<b@example.com>"], "{profile}");
+        assert_eq!(
+            e2e.ids(archive)?,
+            ["<a@example.com>", "<c@example.com>"],
+            "{profile}"
+        );
+        assert_eq!(
+            e2e.flags(archive, "a@example.com")?,
+            [r"\Seen"],
+            "{profile}"
+        );
+        let moves = e2e
+            .count("UID MOVE")?
+            .saturating_add(e2e.count("UID COPY")?);
+        assert_eq!(moves, 1, "{profile}: {out}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_certificate_outside_the_trust_is_refused() -> Result<(), String> {
     // Production connects with the system roots, which do not hold the
     // test CA.

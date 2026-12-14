@@ -126,7 +126,14 @@ impl Plan {
     }
 }
 
+/// Number of consecutive moves that are carried out together.
+pub const MOVE_BATCH: usize = 200;
+
 /// Runs a plan. Each operation is independent; a failure does not stop the rest.
+///
+/// Consecutive moves from the same folder to the same target (with the same
+/// `mark_read`) are carried out together, up to [`MOVE_BATCH`] at a time, with
+/// one command per step for all of them; each still gets its own result.
 pub fn run(
     plan: &Plan,
     account: &AccountConfig,
@@ -137,43 +144,122 @@ pub fn run(
 ) -> PlanResult {
     // One folder listing and capability check for the whole plan.
     let mut store = CachedStore::new(store);
-    let results: Vec<OpResult> = plan
-        .ops
-        .iter()
-        .enumerate()
-        .map(|(index, op)| {
-            let outcome = run_op(
-                plan,
-                op,
-                account,
-                config,
-                &mut store,
-                sender,
-                new_message_id,
-            );
-            // A dry run creates nothing, but later operations of the same plan
-            // may use the folder (`create_folder X`, then `move` into X).
-            if let (true, Ok(_), PlanOp::CreateFolder { name }) = (plan.dry_run, &outcome, op) {
-                store.assume_folder(name);
+    let mut results: Vec<OpResult> = Vec::with_capacity(plan.ops.len());
+    let mut batch: Vec<(usize, Uid, Expect)> = Vec::new();
+    let mut batch_key: Option<MoveKey<'_>> = None;
+    for (index, op) in plan.ops.iter().enumerate() {
+        let key = move_key(plan, op);
+        if batch_key.is_some() && (key != batch_key || batch.len() >= MOVE_BATCH) {
+            flush(plan, &mut store, &mut batch, &mut batch_key, &mut results);
+        }
+        if let (Some(k), PlanOp::Move { uid, expect, .. }) = (&key, op) {
+            let checked = account
+                .access
+                .require(&account.name, op.required_access())
+                .and_then(|()| Expect::parse(expect));
+            match checked {
+                Ok(expect) => {
+                    batch.push((index, *uid, expect));
+                    batch_key = Some(k.clone());
+                }
+                Err(e) => results.push(failure(index, &e)),
             }
-            match outcome {
-                Ok(report) => OpResult {
-                    index,
-                    ok: true,
-                    report: Some(report),
-                    error: None,
-                },
-                Err(e) => OpResult {
-                    index,
-                    ok: false,
-                    report: None,
-                    error: Some(e.to_string()),
-                },
-            }
-        })
-        .collect();
+            continue;
+        }
+        let outcome = run_op(
+            plan,
+            op,
+            account,
+            config,
+            &mut store,
+            sender,
+            new_message_id,
+        );
+        // A dry run creates nothing, but later operations of the same plan
+        // may use the folder (`create_folder X`, then `move` into X).
+        if let (true, Ok(_), PlanOp::CreateFolder { name }) = (plan.dry_run, &outcome, op) {
+            store.assume_folder(name);
+        }
+        results.push(match outcome {
+            Ok(report) => success(index, report),
+            Err(e) => failure(index, &e),
+        });
+    }
+    flush(plan, &mut store, &mut batch, &mut batch_key, &mut results);
+    results.sort_by_key(|r| r.index);
     let failed = results.iter().filter(|r| !r.ok).count();
     PlanResult { results, failed }
+}
+
+/// What consecutive moves must share to be carried out together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MoveKey<'a> {
+    folder: &'a MailboxName,
+    to: &'a MailboxName,
+    mark_read: bool,
+}
+
+fn move_key<'a>(plan: &'a Plan, op: &'a PlanOp) -> Option<MoveKey<'a>> {
+    match op {
+        PlanOp::Move {
+            to,
+            mark_read,
+            folder,
+            ..
+        } => Some(MoveKey {
+            folder: folder.as_ref().unwrap_or(&plan.folder),
+            to,
+            mark_read: *mark_read,
+        }),
+        PlanOp::MarkRead { .. } | PlanOp::Forward { .. } | PlanOp::CreateFolder { .. } => None,
+    }
+}
+
+/// Carries out the collected moves and records one result for each. A key
+/// is only set while moves are collected.
+fn flush(
+    plan: &Plan,
+    store: &mut dyn MailStore,
+    batch: &mut Vec<(usize, Uid, Expect)>,
+    key: &mut Option<MoveKey<'_>>,
+    results: &mut Vec<OpResult>,
+) {
+    let Some(key) = key.take() else {
+        return;
+    };
+    let items: Vec<(Uid, Expect)> = batch.iter().map(|(_, uid, e)| (*uid, e.clone())).collect();
+    let outcomes = service::move_mails(
+        store,
+        key.folder,
+        &items,
+        key.to,
+        key.mark_read,
+        plan.dry_run,
+    );
+    for ((index, _, _), outcome) in batch.drain(..).zip(outcomes) {
+        results.push(match outcome {
+            Ok(report) => success(index, report),
+            Err(e) => failure(index, &e),
+        });
+    }
+}
+
+fn success(index: usize, report: ActionReport) -> OpResult {
+    OpResult {
+        index,
+        ok: true,
+        report: Some(report),
+        error: None,
+    }
+}
+
+fn failure(index: usize, error: &Error) -> OpResult {
+    OpResult {
+        index,
+        ok: false,
+        report: None,
+        error: Some(error.to_string()),
+    }
 }
 
 fn run_op(
@@ -189,21 +275,24 @@ fn run_op(
         .access
         .require(&account.name, op.required_access())?;
     match op {
+        // `run` carries moves out in batches; a single one is a batch of one.
         PlanOp::Move {
             uid,
             expect,
             to,
             mark_read,
             folder,
-        } => service::move_mail(
+        } => service::move_mails(
             store,
             folder.as_ref().unwrap_or(&plan.folder),
-            *uid,
-            &Expect::parse(expect)?,
+            &[(*uid, Expect::parse(expect)?)],
             to,
             *mark_read,
             plan.dry_run,
-        ),
+        )
+        .into_iter()
+        .next()
+        .unwrap_or(Err(Error::NotFound(uid.get()))),
         PlanOp::MarkRead {
             uid,
             expect,
