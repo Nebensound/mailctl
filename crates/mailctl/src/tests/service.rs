@@ -1261,8 +1261,19 @@ fn a_batch_without_uidplus_keeps_the_originals_when_a_mark_appears_meanwhile() -
         race_deleted: Some(3),
         ..no_move_store(MoveSupport::CopyExpunge, false)
     };
-    let results = move_batch_of(&mut store, &[(2, "m2@test")], false, false)?;
+    // UID 3 is also in the batch, with the wrong expectation: it fails on its
+    // own and keeps that error, while UID 2 is reported as partly done.
+    let results = move_batch_of(
+        &mut store,
+        &[(2, "m2@test"), (3, "other@test")],
+        false,
+        false,
+    )?;
     assert!(matches!(results.first(), Some(Err(Error::Partial(m))) if m.contains("another mail")));
+    assert!(matches!(
+        results.get(1),
+        Some(Err(Error::MessageIdMismatch { .. }))
+    ));
     assert_eq!(store.uids_of("INBOX"), vec![uid(2)?, uid(3)?]);
     assert!(store.flags("INBOX", 2).is_empty());
     Ok(())
