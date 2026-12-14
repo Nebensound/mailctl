@@ -646,16 +646,16 @@ fn attachments(
             }),
         }
     }
-    let some_failed = !failed.is_empty();
-    let code = emit(
+    let code = u8::from(!failed.is_empty());
+    emit(
         out,
         &AttachmentsOutput {
             mail,
             saved,
             failed,
         },
-    )?;
-    Ok(if some_failed { 1 } else { code })
+    )
+    .map(|written| written.max(code))
 }
 
 /// Saves `bytes` as `dir/name`, or under the first free numbered name.
