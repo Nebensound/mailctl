@@ -532,6 +532,8 @@ impl MailSender for FakeSender {
 pub(crate) struct FakeBackend {
     pub(crate) net: FakeNet,
     pub(crate) files: RefCell<HashMap<PathBuf, String>>,
+    /// Files written with `create_file`.
+    pub(crate) created: RefCell<HashMap<PathBuf, Vec<u8>>>,
     pub(crate) answers: RefCell<Vec<String>>,
     pub(crate) passwords: RefCell<Vec<String>>,
     pub(crate) stdin: RefCell<String>,
@@ -558,6 +560,7 @@ impl FakeBackend {
         Self {
             net,
             files: RefCell::new(HashMap::new()),
+            created: RefCell::new(HashMap::new()),
             answers: RefCell::new(Vec::new()),
             passwords: RefCell::new(Vec::new()),
             stdin: RefCell::new(String::new()),
@@ -654,6 +657,15 @@ impl Backend for FakeBackend {
             .borrow_mut()
             .insert(path.to_path_buf(), text.to_owned());
         Ok(())
+    }
+    fn create_file(&self, path: &Path, bytes: &[u8]) -> Result<bool, Error> {
+        self.step()?;
+        let mut created = self.created.borrow_mut();
+        if created.contains_key(path) {
+            return Ok(false);
+        }
+        created.insert(path.to_path_buf(), bytes.to_vec());
+        Ok(true)
     }
     fn prompt_line(
         &self,

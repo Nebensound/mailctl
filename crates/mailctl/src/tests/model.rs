@@ -161,3 +161,105 @@ fn show_and_list_agree_on_the_reference() -> Result<(), Error> {
     assert_eq!(shown.summary.size, 999);
     Ok(())
 }
+
+fn attachment(index: usize, name: Option<&str>, mime: &str) -> AttachmentData {
+    AttachmentData {
+        index,
+        name: name.map(str::to_owned),
+        mime: mime.to_owned(),
+        bytes: Vec::new(),
+    }
+}
+
+#[test]
+fn attachments_come_with_their_content_in_show_order() -> Result<(), Error> {
+    let raw = RawMessage {
+        uid: Uid::new(7)?,
+        flags: vec![],
+        size: 4711,
+        body: INVOICE.as_bytes().to_vec(),
+    };
+    let found = attachments_of(&raw);
+    let listed = detail_from_message(&raw, 0).attachments;
+    assert_eq!(found.len(), listed.len());
+    for (data, info) in found.iter().zip(&listed) {
+        assert_eq!(
+            (&data.name, &data.mime, data.bytes.len()),
+            (&info.name, &info.mime, info.size)
+        );
+    }
+    assert_eq!(
+        found.first().map(|a| a.bytes.as_slice()),
+        Some(&b"%PDF-"[..])
+    );
+    assert_eq!(found.iter().map(|a| a.index).collect::<Vec<_>>(), [1, 2]);
+    assert!(
+        attachments_of(&RawMessage {
+            body: Vec::new(),
+            ..raw
+        })
+        .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn file_names_stay_inside_the_directory() {
+    let cases = [
+        (
+            Some("RE 22083 Wagner.pdf"),
+            "application/pdf",
+            "RE 22083 Wagner.pdf",
+        ),
+        (Some("../../etc/passwd"), "text/plain", "passwd"),
+        (
+            Some("C:\\Users\\x\\evil.exe"),
+            "application/octet-stream",
+            "evil.exe",
+        ),
+        (Some("..."), "application/pdf", "attachment-3.pdf"),
+        (Some(".hidden"), "text/plain", "hidden"),
+        (
+            Some("a:b*c?\"<>|\u{7}.txt"),
+            "text/plain",
+            "a_b_c______.txt",
+        ),
+        (Some("  name. "), "text/plain", "name"),
+        (Some("dir/"), "image/png", "attachment-3.png"),
+        (None, "image/jpeg", "attachment-3.jpg"),
+        (None, "image/gif", "attachment-3.gif"),
+        (None, "text/plain", "attachment-3.txt"),
+        (None, "text/html", "attachment-3.html"),
+        (None, "text/calendar", "attachment-3.ics"),
+        (None, "message/rfc822", "attachment-3.eml"),
+        (None, "application/xml", "attachment-3.xml"),
+        (None, "text/xml", "attachment-3.xml"),
+        (None, "application/zip", "attachment-3.zip"),
+        (None, "application/x-unknown", "attachment-3.bin"),
+    ];
+    for (name, mime, expected) in cases {
+        assert_eq!(file_name(&attachment(3, name, mime)), expected, "{name:?}");
+    }
+}
+
+#[test]
+fn long_file_names_keep_their_extension() {
+    let long = format!("{}.pdf", "x".repeat(300));
+    let short = file_name(&attachment(1, Some(&long), "application/pdf"));
+    assert_eq!(short.chars().count(), MAX_FILE_NAME);
+    assert!(short.ends_with("x.pdf"));
+    let odd = format!("{}.{}", "y".repeat(200), "z".repeat(20));
+    let cut = file_name(&attachment(1, Some(&odd), "application/pdf"));
+    assert_eq!(cut.chars().count(), MAX_FILE_NAME);
+    assert!(cut.chars().all(|c| c == 'y'));
+    let dotted = format!("{}. .pdf", "w".repeat(200));
+    assert!(!file_name(&attachment(1, Some(&dotted), "")).contains(". "));
+}
+
+#[test]
+fn taken_names_are_numbered() {
+    assert_eq!(numbered_name("invoice.pdf", 1), "invoice.pdf");
+    assert_eq!(numbered_name("invoice.pdf", 2), "invoice (2).pdf");
+    assert_eq!(numbered_name("README", 3), "README (3)");
+    assert_eq!(numbered_name(".pdf", 2), ".pdf (2)");
+}

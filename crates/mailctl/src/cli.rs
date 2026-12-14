@@ -10,7 +10,7 @@ use crate::config::{Access, AccountConfig, Config, Secret, SecretLookup, resolve
 use crate::discover::Net;
 use crate::error::Error;
 use crate::guard::GuardedStore;
-use crate::model::MailSummary;
+use crate::model::{self, MailSummary};
 use crate::plan::{self, Plan};
 use crate::service::{self, ForwardJob};
 use crate::store::{MailSender, MailStore};
@@ -102,6 +102,8 @@ pub enum Command {
         #[arg(long, default_value_t = 4000)]
         max_chars: usize,
     },
+    /// Save the attachments of one mail into a directory (reads only).
+    Attachments(AttachmentsArgs),
     /// Mark one mail as read.
     MarkRead {
         /// The mail.
@@ -167,6 +169,27 @@ pub enum Command {
     },
 }
 
+/// Options of `attachments`.
+#[derive(Debug, clap::Args)]
+pub struct AttachmentsArgs {
+    /// Account and folder.
+    #[command(flatten)]
+    location: Location,
+    /// UID of the mail.
+    #[arg(long)]
+    uid: u32,
+    /// Optional identity check.
+    #[arg(long)]
+    expect: Option<String>,
+    /// Directory to save into; created if missing. Existing files are never
+    /// overwritten: a name that is taken gets ` (2)`, ` (3)`, …
+    #[arg(long)]
+    out: PathBuf,
+    /// Only these attachments, by their position in `show` (from 1).
+    #[arg(long = "index")]
+    indices: Vec<usize>,
+}
+
 /// Connections and system access, provided by the binary.
 pub trait Backend {
     /// Reads the configuration text.
@@ -218,6 +241,13 @@ pub trait Backend {
     /// # Errors
     /// Write errors.
     fn write_file(&self, path: &Path, text: &str) -> Result<(), Error>;
+    /// Creates `path` with `bytes`, creating parent directories, but only if
+    /// nothing exists there yet; `false` if the path is taken. Never
+    /// overwrites a file.
+    ///
+    /// # Errors
+    /// Write errors.
+    fn create_file(&self, path: &Path, bytes: &[u8]) -> Result<bool, Error>;
     /// Asks a question on the terminal; `None` without a terminal.
     ///
     /// # Errors
@@ -302,6 +332,22 @@ struct Listed<'a> {
     folder: &'a MailboxName,
     #[serde(flatten)]
     mail: MailSummary,
+}
+
+#[derive(Serialize)]
+struct SavedAttachment {
+    index: usize,
+    name: Option<String>,
+    mime: String,
+    size: usize,
+    path: PathBuf,
+}
+
+#[derive(Serialize)]
+struct AttachmentsOutput {
+    #[serde(flatten)]
+    mail: MailSummary,
+    saved: Vec<SavedAttachment>,
 }
 
 #[derive(Serialize)]
@@ -424,6 +470,7 @@ fn dispatch(cli: &Cli, backend: &dyn Backend, out: &mut dyn Write) -> Result<u8,
             };
             list(cli, backend, out, location, &request)
         }
+        Command::Attachments(args) => attachments(cli, backend, out, args),
         Command::Show {
             location,
             uid,
@@ -535,6 +582,63 @@ fn show(
             max_chars,
         )?,
     )
+}
+
+/// Most attempts at a free file name before giving up.
+const MAX_NAME_ATTEMPTS: usize = 1000;
+
+fn attachments(
+    cli: &Cli,
+    backend: &dyn Backend,
+    out: &mut dyn Write,
+    args: &AttachmentsArgs,
+) -> Result<u8, Error> {
+    let session = Session::open(cli, backend, &args.location.account)?;
+    let expect = args.expect.as_deref().map(Expect::parse).transpose()?;
+    let folder = MailboxName::new(&args.location.folder)?;
+    let uid = Uid::new(args.uid)?;
+    let (indices, dir) = (&args.indices, &args.out);
+    let (mail, found) =
+        service::attachments(session.store()?.as_mut(), &folder, uid, expect.as_ref())?;
+    if let Some(missing) = indices
+        .iter()
+        .find(|i| !found.iter().any(|a| a.index == **i))
+    {
+        return Err(Error::InvalidInput(format!(
+            "the mail has no attachment {missing} (it has {})",
+            found.len()
+        )));
+    }
+    let mut saved = Vec::new();
+    for attachment in found
+        .into_iter()
+        .filter(|a| indices.is_empty() || indices.contains(&a.index))
+    {
+        let name = model::file_name(&attachment);
+        let path = save_new(backend, dir, &name, &attachment.bytes)?;
+        saved.push(SavedAttachment {
+            index: attachment.index,
+            size: attachment.bytes.len(),
+            name: attachment.name,
+            mime: attachment.mime,
+            path,
+        });
+    }
+    emit(out, &AttachmentsOutput { mail, saved })
+}
+
+/// Saves `bytes` as `dir/name`, or under the first free numbered name.
+fn save_new(backend: &dyn Backend, dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, Error> {
+    for attempt in 1..=MAX_NAME_ATTEMPTS {
+        let path = dir.join(model::numbered_name(name, attempt));
+        if backend.create_file(&path, bytes)? {
+            return Ok(path);
+        }
+    }
+    Err(Error::InvalidInput(format!(
+        "no free file name for {name} in {}",
+        dir.display()
+    )))
 }
 
 struct ListRequest {

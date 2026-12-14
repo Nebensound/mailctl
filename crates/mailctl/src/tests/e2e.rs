@@ -270,6 +270,9 @@ impl Backend for E2e {
     fn write_file(&self, _path: &Path, _text: &str) -> Result<(), Error> {
         Err(Error::Config("read-only in end-to-end tests".into()))
     }
+    fn create_file(&self, _path: &Path, _bytes: &[u8]) -> Result<bool, Error> {
+        Ok(true)
+    }
     fn prompt_line(&self, _q: &str, _d: Option<&str>) -> Result<Option<String>, Error> {
         Ok(None)
     }

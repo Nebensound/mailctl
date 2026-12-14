@@ -42,6 +42,8 @@ struct TestBackend {
     /// Fail the backend call with this zero-based number.
     fail_at: Option<usize>,
     calls: Cell<usize>,
+    /// Files written with `create_file`.
+    created: RefCell<std::collections::BTreeMap<PathBuf, Vec<u8>>>,
 }
 
 impl TestBackend {
@@ -60,6 +62,7 @@ impl TestBackend {
             fail_connect: false,
             fail_at: None,
             calls: Cell::new(0),
+            created: RefCell::new(std::collections::BTreeMap::new()),
         }
     }
 
@@ -112,6 +115,15 @@ impl Backend for TestBackend {
     }
     fn write_file(&self, _path: &Path, _text: &str) -> Result<(), Error> {
         Ok(())
+    }
+    fn create_file(&self, path: &Path, bytes: &[u8]) -> Result<bool, Error> {
+        self.step()?;
+        let mut created = self.created.borrow_mut();
+        if created.contains_key(path) {
+            return Ok(false);
+        }
+        created.insert(path.to_path_buf(), bytes.to_vec());
+        Ok(true)
     }
     fn prompt_line(&self, _q: &str, _d: Option<&str>) -> Result<Option<String>, Error> {
         Ok(None)
@@ -668,4 +680,105 @@ fn uid_paging_is_per_folder() {
         parsed.is_err_and(|e| e.to_string().contains("cannot be used with")),
         "UIDs of one folder must not bound the others"
     );
+}
+
+fn with_invoice() -> TestBackend {
+    let b = TestBackend::new();
+    if let Some(inbox) = b.store.borrow_mut().folders.get_mut("INBOX") {
+        inbox.push(FakeStore::raw_mail(
+            9,
+            crate::model::tests::INVOICE.as_bytes().to_vec(),
+            &[],
+        ));
+    }
+    b
+}
+
+#[test]
+fn attachments_are_saved_without_overwriting() -> Result<(), Error> {
+    let b = with_invoice();
+    let args = ["attachments", "-a", "test", "--uid", "9", "--out", "/saved"];
+    let (v, code) = exec(&b, &args)?;
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(at(&v, "/subject"), "Invoice 4711");
+    assert_eq!(at(&v, "/saved/0/path"), "/saved/invoice.pdf");
+    assert_eq!(at(&v, "/saved/0/size"), 5);
+    assert_eq!(at(&v, "/saved/1/path"), "/saved/attachment-2.bin");
+    assert_eq!(
+        b.created.borrow().get(Path::new("/saved/invoice.pdf")),
+        Some(&b"%PDF-".to_vec())
+    );
+    // A second run finds the names taken and numbers the new files.
+    let (v, code) = exec(&b, &[&args[..], &["--index", "1"]].concat())?;
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(at(&v, "/saved/0/path"), "/saved/invoice (2).pdf");
+    assert_eq!(at(&v, "/saved/1"), &serde_json::Value::Null);
+    // Reading never marks the mail as read.
+    let flags = b
+        .store
+        .borrow()
+        .snapshot()
+        .into_iter()
+        .filter(|(folder, _)| folder == "INBOX")
+        .flat_map(|(_, mails)| mails)
+        .find(|(uid, _, _)| *uid == 9)
+        .map(|(_, flags, _)| flags);
+    assert_eq!(flags, Some(Vec::new()));
+    Ok(())
+}
+
+#[test]
+fn attachments_check_identity_and_indices() -> Result<(), Error> {
+    let b = with_invoice();
+    let base = ["attachments", "-a", "test", "--uid", "9", "--out", "/saved"];
+    let (v, code) = exec(&b, &[&base[..], &["--index", "3"]].concat())?;
+    assert_eq!(code, 2);
+    assert!(
+        at(&v, "/error").to_string().contains("no attachment 3"),
+        "{v}"
+    );
+    let (v, code) = exec(&b, &[&base[..], &["--expect", "other@x"]].concat())?;
+    assert_eq!(code, 2, "{v}");
+    let (v, code) = exec(
+        &b,
+        &[&base[..], &["--expect", "inv-1@shop.example"]].concat(),
+    )?;
+    assert_eq!(code, 0, "{v}");
+    let (v, code) = exec(
+        &b,
+        &["attachments", "-a", "test", "--uid", "77", "--out", "/x"],
+    )?;
+    assert_eq!(code, 2, "{v}");
+    Ok(())
+}
+
+#[test]
+fn attachments_give_up_when_every_name_is_taken() -> Result<(), Error> {
+    let b = with_invoice();
+    for attempt in 1..=MAX_NAME_ATTEMPTS {
+        let name = model::numbered_name("invoice.pdf", attempt);
+        b.created
+            .borrow_mut()
+            .insert(Path::new("/saved").join(name), Vec::new());
+    }
+    let (v, code) = exec(
+        &b,
+        &[
+            "attachments",
+            "-a",
+            "test",
+            "--uid",
+            "9",
+            "--out",
+            "/saved",
+            "--index",
+            "1",
+        ],
+    )?;
+    assert_eq!(code, 2);
+    assert!(
+        at(&v, "/error").to_string().contains("no free file name"),
+        "{v}"
+    );
+    Ok(())
 }

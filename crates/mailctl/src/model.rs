@@ -192,6 +192,128 @@ pub fn detail_from_message(raw: &RawMessage, max_chars: usize) -> MailDetail {
     }
 }
 
+/// The decoded content of one attachment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachmentData {
+    /// Position among the attachments of the mail, starting at 1, in the
+    /// order `show` lists them.
+    pub index: usize,
+    /// File name, if given.
+    pub name: Option<String>,
+    /// MIME type such as `application/pdf`.
+    pub mime: String,
+    /// Decoded content.
+    pub bytes: Vec<u8>,
+}
+
+/// The attachments of a complete mail with their decoded content, in the
+/// order of [`MailDetail::attachments`].
+#[must_use]
+pub fn attachments_of(raw: &RawMessage) -> Vec<AttachmentData> {
+    let parser = MessageParser::default();
+    parser
+        .parse(&raw.body)
+        .map(|m| {
+            m.attachments()
+                .zip(1_usize..)
+                .map(|(part, index)| AttachmentData {
+                    index,
+                    name: part.attachment_name().map(str::to_owned),
+                    mime: mime_of(part.content_type()),
+                    bytes: part.contents().to_vec(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Longest file name, in characters, that [`file_name`] returns.
+pub const MAX_FILE_NAME: usize = 150;
+
+/// A file name for an attachment that stays inside the target directory.
+///
+/// The name comes from the mail, so it is untrusted: only its last path
+/// component is kept, control characters and characters that are not
+/// allowed in file names on common systems are replaced, leading dots are
+/// dropped (no hidden files, no `..`), and the result is cut to
+/// [`MAX_FILE_NAME`] characters, keeping the extension. Without a usable
+/// name, `attachment-<index>` with an extension for the MIME type is used.
+#[must_use]
+pub fn file_name(attachment: &AttachmentData) -> String {
+    let given = attachment
+        .name
+        .as_deref()
+        .and_then(|n| n.rsplit(['/', '\\']).next())
+        .unwrap_or_default();
+    let cleaned: String = given
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let cleaned = cleaned
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches(['.', ' ']);
+    if cleaned.is_empty() {
+        return format!(
+            "attachment-{}.{}",
+            attachment.index,
+            extension_for(&attachment.mime)
+        );
+    }
+    shorten(cleaned)
+}
+
+/// `name` cut to [`MAX_FILE_NAME`] characters, keeping a short extension.
+fn shorten(name: &str) -> String {
+    if name.chars().count() <= MAX_FILE_NAME {
+        return name.to_owned();
+    }
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext)
+        .filter(|ext| !ext.is_empty() && ext.chars().count() <= 10)
+        .map_or_else(String::new, |ext| format!(".{ext}"));
+    let keep = MAX_FILE_NAME.saturating_sub(extension.chars().count());
+    let stem: String = name.chars().take(keep).collect();
+    format!("{}{extension}", stem.trim_end_matches(['.', ' ']))
+}
+
+/// File extension for a MIME type; `bin` for unknown types.
+fn extension_for(mime: &str) -> &'static str {
+    match mime {
+        "application/pdf" => "pdf",
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "text/plain" => "txt",
+        "text/html" => "html",
+        "text/calendar" => "ics",
+        "message/rfc822" => "eml",
+        "application/xml" | "text/xml" => "xml",
+        "application/zip" => "zip",
+        _ => "bin",
+    }
+}
+
+/// The candidate names for an attachment file: `name`, then `stem (2).ext`,
+/// `stem (3).ext` and so on, so an existing file is never overwritten.
+#[must_use]
+pub fn numbered_name(name: &str, attempt: usize) -> String {
+    if attempt <= 1 {
+        return name.to_owned();
+    }
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => format!("{stem} ({attempt}).{ext}"),
+        _ => format!("{name} ({attempt})"),
+    }
+}
+
 #[cfg(test)]
 #[path = "tests/model.rs"]
 pub(crate) mod tests;

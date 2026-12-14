@@ -67,12 +67,12 @@ There are no prebuilt binaries before 1.0.
 
 Each level includes everything below it. New accounts start at `read`.
 
-| Level      | Allows                                                                                                                          |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `read`     | `folders`, `list`, `show`. Folders are opened with `EXAMINE`, so the server itself rejects changes; reading never sets `\Seen`. |
-| `flag`     | + `mark-read`                                                                                                                   |
-| `organize` | + `move`, `create-folder`                                                                                                       |
-| `send`     | + `forward` (to the allow list only), including the copy in the sent folder                                                     |
+| Level      | Allows                                                                                                                                         |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read`     | `folders`, `list`, `show`, `attachments`. Folders are opened with `EXAMINE`, so the server itself rejects changes; reading never sets `\Seen`. |
+| `flag`     | + `mark-read`                                                                                                                                  |
+| `organize` | + `move`, `create-folder`                                                                                                                      |
+| `send`     | + `forward` (to the allow list only), including the copy in the sent folder                                                                    |
 
 Forwarding has its own top level because it is the only action with an
 effect outside the mailbox and cannot be undone.
@@ -211,6 +211,7 @@ storing), `account remove -a NAME [--delete-password]`, and
 | `folders -a A`                                                            | Folders with delimiter and selectability |
 | `list -a A [-f F] [-n 50] [--before UID] [--ndjson] [--all-folders]`      | Mails newest first, paged by UID         |
 | `show -a A [-f F] --uid U [--expect X] [--max-chars 4000]`                | Text, recipients, attachments            |
+| `attachments -a A [-f F] --uid U [--expect X] --out DIR [--index N]`      | Save attachments into a directory        |
 | `mark-read -a A [-f F] --uid U --expect X [--dry-run]`                    | Set `\Seen`                              |
 | `move -a A [-f F] --uid U --expect X --to F2 [--mark-read] [--dry-run]`   | Move within the account                  |
 | `create-folder -a A NAME [--dry-run]`                                     | Create a folder                          |
@@ -219,6 +220,21 @@ storing), `account remove -a NAME [--delete-password]`, and
 | `ref MESSAGE-ID`                                                          | Mail reference, offline                  |
 | `account discover\|add\|test\|set-access\|set-password\|remove`           | Account setup, see above                 |
 | `allowlist add\|remove ADDRESS`                                           | Forward allow list                       |
+
+`attachments` saves the attachments of one mail, decoded, into `--out`
+(created if missing); `--index` (repeatable, from 1 in the order of `show`)
+picks single ones. It only reads: the folder is opened with `EXAMINE` and
+`\Seen` is not set. File names come from the mail and are untrusted, so only
+their last path component is kept, characters that are not allowed in file
+names are replaced and leading dots are dropped; without a usable name the
+file is called `attachment-N` with an extension for its type. An existing
+file is never overwritten: a taken name gets ` (2)`, ` (3)` and so on. Files
+are created readable only by the owner. The JSON lists each saved file with
+its path.
+
+```sh
+mailctl attachments -a icloud --uid 1234 --expect 3f9a1c07b2 --out ~/Belege
+```
 
 `list` fetches headers in chunks of 500 mails. With `--ndjson` it writes one
 JSON object per line (including `folder`) as soon as each chunk arrives, so a
