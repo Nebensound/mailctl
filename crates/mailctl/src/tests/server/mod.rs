@@ -51,6 +51,13 @@ impl TestCa {
         let cert = leaf.signed_by(&key, &issuer).map_err(fail)?;
 
         // TLS 1.2 stays enabled: native-tls on macOS speaks nothing newer.
+        // The ring provider has no post-quantum key exchange, which a
+        // scripted test server on localhost does not need; the alternative,
+        // aws-lc-rs, would add a C build to every test run.
+        #[expect(
+            deprecated,
+            reason = "rustls 0.23.48 deprecates the ring provider for lacking post-quantum key exchange"
+        )]
         let config =
             ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
                 .with_safe_default_protocol_versions()
