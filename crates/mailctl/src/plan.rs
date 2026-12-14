@@ -149,7 +149,10 @@ pub fn run(
     let mut batch_key: Option<MoveKey<'_>> = None;
     for (index, op) in plan.ops.iter().enumerate() {
         let key = move_key(plan, op);
-        if batch_key.is_some() && (key != batch_key || batch.len() >= MOVE_BATCH) {
+        // A repeated UID starts a new batch, so it sees the earlier move.
+        let repeated =
+            matches!(op, PlanOp::Move { uid, .. } if batch.iter().any(|(_, u, _)| u == uid));
+        if batch_key.is_some() && (key != batch_key || batch.len() >= MOVE_BATCH || repeated) {
             flush(plan, &mut store, &mut batch, &mut batch_key, &mut results);
         }
         if let (Some(k), PlanOp::Move { uid, expect, .. }) = (&key, op) {

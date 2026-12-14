@@ -490,32 +490,29 @@ fn move_batch(
     for part in uids.chunks(FETCH_CHUNK) {
         headers.extend(store.headers(part)?.into_iter().map(|h| (h.uid, h)));
     }
-    let mut steps: Vec<Step> = items
-        .iter()
-        .map(|(uid, expect)| {
-            let checked = headers
+    let mut seen = Vec::with_capacity(items.len());
+    let mut steps: Vec<Step> = Vec::with_capacity(items.len());
+    for (uid, expect) in items {
+        // A second move of the same UID would act on a mail the first one
+        // already moved; `plan::run` starts a new batch instead.
+        let checked = if seen.contains(uid) {
+            Err(Error::InvalidInput(format!(
+                "UID {uid} appears twice in one batch"
+            )))
+        } else {
+            seen.push(*uid);
+            headers
                 .get(uid)
                 .ok_or(Error::NotFound(uid.get()))
-                .and_then(|h| identify(h, expect))
-                .and_then(|mail| {
-                    // Without MOVE the copy is identified by Message-ID.
-                    if support != MoveSupport::Move && mail.message_id.is_none() {
-                        Err(Error::MoveUnsupported)
-                    } else {
-                        Ok(mail)
-                    }
-                });
-            checked.map_or_else(Step::Failed, Step::Ready)
-        })
-        .collect();
+                .and_then(|h| check_movable(h, expect, support))
+        };
+        steps.push(checked.map_or_else(Step::Failed, Step::Ready));
+    }
     let ready: Vec<Uid> = ready_uids(&steps);
     if support == MoveSupport::CopyExpunge && !ready.is_empty() {
-        // A plain EXPUNGE would remove every marked mail, not only ours.
-        let count = store
-            .deleted_uids()?
-            .into_iter()
-            .filter(|d| !ready.contains(d))
-            .count();
+        // A plain EXPUNGE would remove every marked mail. None of ours is
+        // marked (see `check_movable`), so every marked one is another's.
+        let count = store.deleted_uids()?.len();
         if count > 0 {
             return Err(Error::OthersMarkedDeleted {
                 folder: folder.to_string(),
@@ -551,6 +548,25 @@ fn move_batch(
             Step::Done(report) => Ok(report),
         })
         .collect())
+}
+
+/// Whether the mail behind `header` is the expected one and can be moved in
+/// a batch. A mail already marked `\Deleted` is refused: its copy would carry
+/// the mark, and the next `EXPUNGE` in the target could remove it. Without
+/// `MOVE` the copy is identified by `Message-ID`, so a mail needs one.
+fn check_movable(
+    header: &RawHeader,
+    expect: &Expect,
+    support: MoveSupport,
+) -> Result<MailSummary, Error> {
+    let mail = identify(header, expect)?;
+    if has_flag(&header.flags, FLAG_DELETED) {
+        return Err(Error::MarkedDeleted(header.uid.get()));
+    }
+    if support != MoveSupport::Move && mail.message_id.is_none() {
+        return Err(Error::MoveUnsupported);
+    }
+    Ok(mail)
 }
 
 /// UIDs of the mails still to be moved.
@@ -589,20 +605,32 @@ fn move_ready(
     } else {
         store.copy_to(ready, batch.target)?;
     }
-    // The copies (or the moved mails) that arrived, by Message-ID.
+    // The copies (or the moved mails) that arrived, by Message-ID. A copy
+    // marked `\Deleted` (the source was marked meanwhile) does not count.
     let flag = batch.mark_read_first.then_some(FLAG_SEEN);
     let mut arrived: HashMap<MessageId, usize> = HashMap::new();
     for header in arrivals(store, batch.target, batch.before)? {
         if flag.is_none_or(|f| has_flag(&header.flags, f))
+            && !has_flag(&header.flags, FLAG_DELETED)
             && let Some(id) = model::summary_from_header(&header).message_id
         {
-            let count = arrived.entry(id).or_insert(0);
-            *count = count.saturating_add(1);
+            count_up(&mut arrived, id);
+        }
+    }
+    // How many of the batch share each Message-ID.
+    let mut needed: HashMap<MessageId, usize> = HashMap::new();
+    for step in steps.iter() {
+        if let Step::Ready(MailSummary {
+            message_id: Some(id),
+            ..
+        }) = step
+        {
+            count_up(&mut needed, id.clone());
         }
     }
     for step in steps.iter_mut() {
         if let Step::Ready(mail) = step {
-            *step = settle_arrival(mail, &mut arrived, batch);
+            *step = settle_arrival(mail, &arrived, &needed, batch);
         }
     }
     store.select(batch.folder)?;
@@ -629,12 +657,23 @@ fn move_ready(
     Ok(())
 }
 
-/// Whether the mail arrived in the target: one new mail with its
-/// `Message-ID` is taken for it. Without a `Message-ID` (only with MOVE) it
-/// cannot be found again, so the move stays unconfirmed.
+/// Adds one to the count of `id`.
+fn count_up(counts: &mut HashMap<MessageId, usize>, id: MessageId) {
+    let count = counts.entry(id).or_insert(0);
+    *count = count.saturating_add(1);
+}
+
+/// Whether the mail arrived in the target. It counts as arrived when at
+/// least as many new mails with its `Message-ID` arrived as the batch moves
+/// with that `Message-ID`. Mails that share one (a CC to oneself and the list
+/// copy) cannot be told apart by it, so they are confirmed together or not
+/// at all: if only some copies arrived, every original stays. Without a
+/// `Message-ID` (only with MOVE) the mail cannot be found again, so the move
+/// stays unconfirmed.
 fn settle_arrival(
     mail: &MailSummary,
-    arrived: &mut HashMap<MessageId, usize>,
+    arrived: &HashMap<MessageId, usize>,
+    needed: &HashMap<MessageId, usize>,
     batch: &Batch<'_>,
 ) -> Step {
     let report = |confirmed| ActionReport {
@@ -647,17 +686,21 @@ fn settle_arrival(
     let Some(id) = &mail.message_id else {
         return Step::Done(report(false));
     };
-    match arrived.get_mut(id).filter(|n| **n > 0) {
-        Some(count) => {
-            *count = count.saturating_sub(1);
-            Step::Done(report(true))
-        }
-        None => Step::Failed(Error::NotConfirmed(if batch.support == MoveSupport::Move {
-            format!("{id} not found in {}", batch.target)
-        } else {
-            format!("no new copy of {id} in {}", batch.target)
-        })),
+    let have = arrived.get(id).copied().unwrap_or(0);
+    let need = needed.get(id).copied().unwrap_or(1);
+    if have >= need {
+        return Step::Done(report(true));
     }
+    Step::Failed(Error::NotConfirmed(if need > 1 {
+        format!(
+            "{have} of {need} mails with {id} arrived in {}; they cannot be told apart, so none is taken as moved",
+            batch.target
+        )
+    } else if batch.support == MoveSupport::Move {
+        format!("{id} not found in {}", batch.target)
+    } else {
+        format!("no new copy of {id} in {}", batch.target)
+    }))
 }
 
 /// UIDs of the mails reported as moved.

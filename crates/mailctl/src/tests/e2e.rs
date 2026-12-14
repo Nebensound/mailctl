@@ -561,6 +561,60 @@ fn apply_moves_consecutive_mails_with_one_command_per_step() -> Result<(), Strin
 }
 
 #[test]
+fn apply_moves_a_repeated_uid_once() -> Result<(), String> {
+    // A mail without Message-ID, identified by its fallback reference, and
+    // two identical moves of it in one plan: the second must see the first.
+    let mut e2e = E2e::dovecot()?;
+    let uid = e2e.server.add(
+        "INBOX",
+        &[
+            "From: Bob <bob@example.com>",
+            "Subject: No id",
+            "Date: Mon, 16 Nov 2026 10:00:00 +0000",
+            "",
+            "No Message-ID here.",
+        ],
+        &[],
+    )?;
+    let (listed, code) = e2e.run(&["list", "-a", "mail"])?;
+    assert_eq!(code, 0, "{listed}");
+    let mail_ref = listed
+        .pointer("/0/mail_ref")
+        .and_then(Value::as_str)
+        .ok_or("no mail_ref")?
+        .to_owned();
+    let op =
+        format!(r#"{{"op": "move", "uid": {uid}, "expect": "{mail_ref}", "to": "INBOX.Archive"}}"#);
+    e2e.plan = format!(r#"{{"account": "mail", "ops": [{op}, {op}]}}"#);
+    let (out, code) = e2e.run(&["apply", "plan.json"])?;
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(
+        out.pointer("/results/0/ok"),
+        Some(&Value::Bool(true)),
+        "{out}"
+    );
+    assert_eq!(
+        out.pointer("/results/0/report/confirmed"),
+        Some(&Value::Bool(false)),
+        "{out}"
+    );
+    assert_eq!(
+        out.pointer("/results/1/ok"),
+        Some(&Value::Bool(false)),
+        "{out}"
+    );
+    assert!(
+        out.pointer("/results/1/error")
+            .and_then(Value::as_str)
+            .is_some_and(|e| e.contains("no mail with UID")),
+        "{out}"
+    );
+    assert_eq!(e2e.server.messages("INBOX.Archive")?.len(), 1);
+    assert!(e2e.server.messages("INBOX")?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn a_certificate_outside_the_trust_is_refused() -> Result<(), String> {
     // Production connects with the system roots, which do not hold the
     // test CA.

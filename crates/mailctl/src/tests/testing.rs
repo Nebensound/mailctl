@@ -42,6 +42,8 @@ pub(crate) struct FakeStore {
     pub(crate) lose_moves: bool,
     /// `COPY` succeeds but no copy arrives.
     pub(crate) lose_copies: bool,
+    /// `COPY` succeeds, but the copy of this UID does not arrive.
+    pub(crate) lose_copy_of: Option<u32>,
     /// When a mail gets `\Deleted`, another client marks this UID too.
     pub(crate) race_deleted: Option<u32>,
     pub(crate) stuck_moves: bool,
@@ -127,6 +129,7 @@ impl FakeStore {
             ignore_flags: false,
             lose_moves: false,
             lose_copies: false,
+            lose_copy_of: None,
             race_deleted: None,
             stuck_moves: false,
             ignore_creates: false,
@@ -349,6 +352,9 @@ impl MailStore for FakeStore {
             return Ok(());
         }
         for mut copy in copies {
+            if self.lose_copy_of == Some(copy.uid) {
+                continue;
+            }
             copy.uid = self.next();
             self.folders
                 .get_mut(target.as_str())

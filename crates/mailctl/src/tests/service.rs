@@ -1447,19 +1447,124 @@ fn every_server_failure_aborts_a_batch() -> Result<(), Error> {
     Ok(())
 }
 
+/// The bodies of all mails in a folder, sorted.
+fn bodies(store: &FakeStore, name: &str) -> Vec<Vec<u8>> {
+    let mut bodies: Vec<Vec<u8>> = store
+        .snapshot()
+        .into_iter()
+        .filter(|(folder, _)| folder == name)
+        .flat_map(|(_, mails)| mails.into_iter().map(|(_, _, body)| body))
+        .collect();
+    bodies.sort();
+    bodies
+}
+
 #[test]
-fn a_batch_does_not_confirm_moves_the_server_lost() -> Result<(), Error> {
-    let mut store = FakeStore {
-        lose_moves: true,
-        ..FakeStore::with_inbox(vec![mail(2, "a@x", "A", &[]), mail(3, "b@x", "B", &[])])
-    };
-    let results = move_batch_of(&mut store, &[(2, "m2@test"), (3, "m3@test")], false, false)?;
-    assert_eq!(results.len(), 2);
-    for result in &results {
-        assert!(
-            matches!(result, Err(Error::NotConfirmed(m)) if m.contains("not found in Work/GitHub")),
-            "{result:?}"
+fn a_batch_keeps_both_originals_when_only_one_of_two_shared_ids_arrives() -> Result<(), Error> {
+    // The CC to oneself (UID 2) and the list copy (UID 3) share a Message-ID.
+    // Only the list copy arrives; it must not be taken for the direct mail.
+    let direct = b"Message-ID: <same@x>\r\nFrom: a@x\r\nSubject: S\r\n\r\ndirect".to_vec();
+    let list =
+        b"Message-ID: <same@x>\r\nFrom: a@x\r\nSubject: [list] S\r\n\r\nlist footer".to_vec();
+    for support in [MoveSupport::CopyUidExpunge, MoveSupport::CopyExpunge] {
+        let mut store = FakeStore {
+            move_support: support,
+            lose_copy_of: Some(2),
+            ..FakeStore::with_inbox(vec![
+                FakeStore::raw_mail(2, direct.clone(), &[]),
+                FakeStore::raw_mail(3, list.clone(), &[]),
+            ])
+        };
+        let results = move_batch_of(&mut store, &[(2, "same@x"), (3, "same@x")], false, false)?;
+        for result in &results {
+            assert!(
+                matches!(result, Err(Error::NotConfirmed(m)) if m.starts_with("1 of 2 mails")),
+                "{support:?}: {result:?}"
+            );
+        }
+        // Both originals stay, unmarked; the direct text is not lost.
+        assert_eq!(
+            store.uids_of("INBOX"),
+            vec![uid(2)?, uid(3)?],
+            "{support:?}"
         );
+        assert!(bodies(&store, "INBOX").contains(&direct));
+        let marked = store
+            .snapshot()
+            .into_iter()
+            .filter(|(folder, _)| folder == "INBOX")
+            .flat_map(|(_, mails)| mails)
+            .any(|(_, flags, _)| flags.iter().any(|f| f == FLAG_DELETED));
+        assert!(!marked, "{support:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_batch_refuses_mails_already_marked_deleted() -> Result<(), Error> {
+    // Their copies would carry `\Deleted`; an EXPUNGE in the target would
+    // then remove them, after the originals were expunged too.
+    for support in [
+        MoveSupport::Move,
+        MoveSupport::CopyUidExpunge,
+        MoveSupport::CopyExpunge,
+    ] {
+        let mut store = FakeStore {
+            move_support: support,
+            ..FakeStore::with_inbox(vec![
+                mail(2, "a@x", "A", &[FLAG_DELETED]),
+                mail(3, "b@x", "B", &[FLAG_DELETED]),
+                mail(4, "c@x", "C", &[]),
+            ])
+        };
+        let results = move_batch_of(
+            &mut store,
+            &[(2, "m2@test"), (3, "m3@test"), (4, "m4@test")],
+            false,
+            false,
+        )?;
+        if support == MoveSupport::CopyExpunge {
+            // A plain EXPUNGE would remove the marked mails: the whole batch
+            // is refused before anything changes.
+            for result in &results {
+                assert!(
+                    matches!(result, Err(Error::OthersMarkedDeleted { count: 2, .. })),
+                    "{result:?}"
+                );
+            }
+        } else {
+            assert!(
+                matches!(results.first(), Some(Err(Error::MarkedDeleted(2)))),
+                "{support:?}"
+            );
+            assert!(
+                matches!(results.get(1), Some(Err(Error::MarkedDeleted(3)))),
+                "{support:?}"
+            );
+            assert_eq!(confirmed(&results), [false, false, true], "{support:?}");
+        }
+        // Expunging both folders afterwards keeps every unmarked mail.
+        store.select(&folder("Work/GitHub")?)?;
+        store.expunge_all_deleted()?;
+        let left: usize = [
+            bodies(&store, "INBOX").len(),
+            bodies(&store, "Work/GitHub").len(),
+        ]
+        .iter()
+        .sum();
+        assert_eq!(left, 3, "{support:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_batch_moves_a_repeated_uid_only_once() -> Result<(), Error> {
+    let mut store = FakeStore::with_inbox(vec![mail(2, "a@x", "A", &[])]);
+    let results = move_batch_of(&mut store, &[(2, "m2@test"), (2, "m2@test")], false, false)?;
+    assert_eq!(confirmed(&results), [true, false]);
+    assert!(
+        matches!(results.get(1), Some(Err(Error::InvalidInput(m))) if m.contains("appears twice"))
+    );
+    assert_eq!(store.uids_of("Work/GitHub").len(), 1);
     Ok(())
 }
