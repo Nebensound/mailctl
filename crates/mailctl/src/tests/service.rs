@@ -1446,3 +1446,20 @@ fn every_server_failure_aborts_a_batch() -> Result<(), Error> {
     assert!(calls > 8);
     Ok(())
 }
+
+#[test]
+fn a_batch_does_not_confirm_moves_the_server_lost() -> Result<(), Error> {
+    let mut store = FakeStore {
+        lose_moves: true,
+        ..FakeStore::with_inbox(vec![mail(2, "a@x", "A", &[]), mail(3, "b@x", "B", &[])])
+    };
+    let results = move_batch_of(&mut store, &[(2, "m2@test"), (3, "m3@test")], false, false)?;
+    assert_eq!(results.len(), 2);
+    for result in &results {
+        assert!(
+            matches!(result, Err(Error::NotConfirmed(m)) if m.contains("not found in Work/GitHub")),
+            "{result:?}"
+        );
+    }
+    Ok(())
+}
