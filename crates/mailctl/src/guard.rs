@@ -66,32 +66,32 @@ impl MailStore for GuardedStore {
         self.inner.message(uid)
     }
 
-    fn add_flags(&mut self, uid: Uid, flags: &[&str]) -> Result<(), Error> {
+    fn add_flags(&mut self, uids: &[Uid], flags: &[&str]) -> Result<(), Error> {
         self.require(Access::Flag)?;
-        self.inner.add_flags(uid, flags)
+        self.inner.add_flags(uids, flags)
     }
 
-    fn remove_flags(&mut self, uid: Uid, flags: &[&str]) -> Result<(), Error> {
+    fn remove_flags(&mut self, uids: &[Uid], flags: &[&str]) -> Result<(), Error> {
         self.require(Access::Flag)?;
-        self.inner.remove_flags(uid, flags)
+        self.inner.remove_flags(uids, flags)
     }
 
     fn move_support(&mut self) -> Result<MoveSupport, Error> {
         self.inner.move_support()
     }
 
-    fn copy_to(&mut self, uid: Uid, target: &MailboxName) -> Result<(), Error> {
+    fn copy_to(&mut self, uids: &[Uid], target: &MailboxName) -> Result<(), Error> {
         self.require(Access::Organize)?;
-        self.inner.copy_to(uid, target)
+        self.inner.copy_to(uids, target)
     }
 
     fn deleted_uids(&mut self) -> Result<Vec<Uid>, Error> {
         self.inner.deleted_uids()
     }
 
-    fn expunge_uid(&mut self, uid: Uid) -> Result<(), Error> {
+    fn expunge_uids(&mut self, uids: &[Uid]) -> Result<(), Error> {
         self.require(Access::Organize)?;
-        self.inner.expunge_uid(uid)
+        self.inner.expunge_uids(uids)
     }
 
     fn expunge_all_deleted(&mut self) -> Result<(), Error> {
@@ -99,9 +99,9 @@ impl MailStore for GuardedStore {
         self.inner.expunge_all_deleted()
     }
 
-    fn move_to(&mut self, uid: Uid, target: &MailboxName) -> Result<(), Error> {
+    fn move_to(&mut self, uids: &[Uid], target: &MailboxName) -> Result<(), Error> {
         self.require(Access::Organize)?;
-        self.inner.move_to(uid, target)
+        self.inner.move_to(uids, target)
     }
 
     fn find_message_id(&mut self, id: &MessageId) -> Result<Vec<Uid>, Error> {

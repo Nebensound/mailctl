@@ -112,3 +112,124 @@ fn dry_runs_know_folders_created_earlier_in_the_plan() -> Result<(), Error> {
     assert!(!store.folders.contains_key("Invoices"));
     Ok(())
 }
+
+#[test]
+fn consecutive_moves_run_as_batches_with_a_result_each() -> Result<(), Error> {
+    let config = config()?;
+    let account = config.account("test")?.clone();
+    let mut ops: Vec<String> = (1..=205_u32)
+        .map(|n| format!(r#"{{"op":"move","uid":{n},"expect":"m{n}@test","to":"Work/GitHub"}}"#))
+        .collect();
+    // A move whose expectation cannot be read, one to another folder and a
+    // mark_read break the batch without changing the order of the results.
+    ops.push(r#"{"op":"move","uid":300,"expect":" ","to":"Work/GitHub"}"#.to_owned());
+    ops.push(
+        r#"{"op":"move","uid":301,"expect":"m301@test","to":"Sent","mark_read":true}"#.to_owned(),
+    );
+    ops.push(r#"{"op":"mark_read","uid":302,"expect":"m302@test"}"#.to_owned());
+    ops.push(r#"{"op":"move","uid":302,"expect":"m302@test","to":"Work/GitHub"}"#.to_owned());
+    let plan = Plan::parse(&format!(
+        r#"{{"account":"test","ops":[{}]}}"#,
+        ops.join(",")
+    ))?;
+    let mails = (1..=205_u32)
+        .chain([301, 302])
+        .map(|n| crate::testing::mail(n, "a@x", "S", &[]))
+        .collect();
+    let mut store = FakeStore::with_inbox(mails);
+    let mut no_ids = || Err(Error::InvalidInput("no message id".into()));
+    let result = run(
+        &plan,
+        &account,
+        &config,
+        &mut store,
+        &mut FakeSender::default(),
+        &mut no_ids,
+    );
+    let indices: Vec<usize> = result.results.iter().map(|r| r.index).collect();
+    assert_eq!(indices, (0..209).collect::<Vec<_>>());
+    assert_eq!(
+        result.failed,
+        1,
+        "{:?}",
+        result.results.iter().find(|r| !r.ok)
+    );
+    assert!(result.results.iter().filter(|r| r.ok).all(|r| {
+        r.report
+            .as_ref()
+            .is_some_and(|a| a.confirmed || a.op == "mark_read")
+    }));
+    assert!(store.uids_of("INBOX").is_empty());
+    assert_eq!(store.uids_of("Work/GitHub").len(), 206);
+    Ok(())
+}
+
+#[test]
+fn moves_need_the_organize_level() -> Result<(), Error> {
+    let config = config()?;
+    let mut account = config.account("test")?.clone();
+    account.access = crate::config::Access::Flag;
+    let plan = Plan::parse(
+        r#"{"account":"test","ops":[{"op":"move","uid":2,"expect":"m2@test","to":"Work/GitHub"}]}"#,
+    )?;
+    let mut store = FakeStore::with_inbox(vec![mail(2, "a@x", "S", &[])]);
+    let mut no_ids = || Err(Error::InvalidInput("no message id".into()));
+    let result = run(
+        &plan,
+        &account,
+        &config,
+        &mut store,
+        &mut FakeSender::default(),
+        &mut no_ids,
+    );
+    assert_eq!(result.failed, 1);
+    assert_eq!(store.uids_of("INBOX").len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_single_move_outside_a_batch_is_a_batch_of_one() -> Result<(), Error> {
+    let config = config()?;
+    let account = config.account("test")?.clone();
+    let plan = Plan::parse(r#"{"account":"test","ops":[]}"#)?;
+    let op = PlanOp::Move {
+        uid: crate::testing::uid(2)?,
+        expect: "m2@test".to_owned(),
+        to: crate::testing::folder("Work/GitHub")?,
+        mark_read: false,
+        folder: None,
+    };
+    let mut store = FakeStore::with_inbox(vec![mail(2, "a@x", "S", &[])]);
+    let mut no_ids = || Err(Error::InvalidInput("no message id".into()));
+    let report = run_op(
+        &plan,
+        &op,
+        &account,
+        &config,
+        &mut store,
+        &mut FakeSender::default(),
+        &mut no_ids,
+    )?;
+    assert!(report.confirmed);
+    assert!(store.uids_of("INBOX").is_empty());
+    let unreadable = PlanOp::Move {
+        uid: crate::testing::uid(2)?,
+        expect: " ".to_owned(),
+        to: crate::testing::folder("Work/GitHub")?,
+        mark_read: false,
+        folder: None,
+    };
+    assert!(
+        run_op(
+            &plan,
+            &unreadable,
+            &account,
+            &config,
+            &mut store,
+            &mut FakeSender::default(),
+            &mut no_ids,
+        )
+        .is_err()
+    );
+    Ok(())
+}

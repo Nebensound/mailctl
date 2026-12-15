@@ -117,42 +117,44 @@ pub trait MailStore {
     /// # Errors
     /// Server errors.
     fn message(&mut self, uid: Uid) -> Result<Option<RawMessage>, Error>;
-    /// Adds flags to a mail.
+    /// Adds flags to the given mails, in one command.
     ///
     /// # Errors
     /// Server errors.
-    fn add_flags(&mut self, uid: Uid, flags: &[&str]) -> Result<(), Error>;
-    /// Removes flags from a mail.
+    fn add_flags(&mut self, uids: &[Uid], flags: &[&str]) -> Result<(), Error>;
+    /// Removes flags from the given mails, in one command.
     ///
     /// # Errors
     /// Server errors.
-    fn remove_flags(&mut self, uid: Uid, flags: &[&str]) -> Result<(), Error>;
+    fn remove_flags(&mut self, uids: &[Uid], flags: &[&str]) -> Result<(), Error>;
     /// How the server can move mail (`MOVE`, `UIDPLUS` or neither).
     ///
     /// # Errors
     /// Server errors.
     fn move_support(&mut self) -> Result<MoveSupport, Error>;
-    /// Moves a mail from the selected folder to `target`.
+    /// Moves the given mails from the selected folder to `target`, in one
+    /// command.
     ///
     /// # Errors
     /// Server errors.
-    fn move_to(&mut self, uid: Uid, target: &MailboxName) -> Result<(), Error>;
-    /// Copies a mail from the selected folder to `target`.
+    fn move_to(&mut self, uids: &[Uid], target: &MailboxName) -> Result<(), Error>;
+    /// Copies the given mails from the selected folder to `target`, in one
+    /// command.
     ///
     /// # Errors
     /// Server errors.
-    fn copy_to(&mut self, uid: Uid, target: &MailboxName) -> Result<(), Error>;
+    fn copy_to(&mut self, uids: &[Uid], target: &MailboxName) -> Result<(), Error>;
     /// UIDs in the selected folder that carry `\Deleted`.
     ///
     /// # Errors
     /// Server errors.
     fn deleted_uids(&mut self) -> Result<Vec<Uid>, Error>;
-    /// Removes this one mail if it carries `\Deleted` (`UID EXPUNGE`, needs
-    /// `UIDPLUS`).
+    /// Removes exactly these mails, as far as they carry `\Deleted`
+    /// (`UID EXPUNGE`, needs `UIDPLUS`).
     ///
     /// # Errors
     /// Server errors.
-    fn expunge_uid(&mut self, uid: Uid) -> Result<(), Error>;
+    fn expunge_uids(&mut self, uids: &[Uid]) -> Result<(), Error>;
     /// Removes every mail in the selected folder that carries `\Deleted`
     /// (plain `EXPUNGE`). Callers must check [`MailStore::deleted_uids`] first.
     ///

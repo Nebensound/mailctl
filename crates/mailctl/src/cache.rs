@@ -74,12 +74,12 @@ impl MailStore for CachedStore<'_> {
         self.inner.message(uid)
     }
 
-    fn add_flags(&mut self, uid: Uid, flags: &[&str]) -> Result<(), Error> {
-        self.inner.add_flags(uid, flags)
+    fn add_flags(&mut self, uids: &[Uid], flags: &[&str]) -> Result<(), Error> {
+        self.inner.add_flags(uids, flags)
     }
 
-    fn remove_flags(&mut self, uid: Uid, flags: &[&str]) -> Result<(), Error> {
-        self.inner.remove_flags(uid, flags)
+    fn remove_flags(&mut self, uids: &[Uid], flags: &[&str]) -> Result<(), Error> {
+        self.inner.remove_flags(uids, flags)
     }
 
     fn move_support(&mut self) -> Result<MoveSupport, Error> {
@@ -91,24 +91,24 @@ impl MailStore for CachedStore<'_> {
         Ok(support)
     }
 
-    fn copy_to(&mut self, uid: Uid, target: &MailboxName) -> Result<(), Error> {
-        self.inner.copy_to(uid, target)
+    fn copy_to(&mut self, uids: &[Uid], target: &MailboxName) -> Result<(), Error> {
+        self.inner.copy_to(uids, target)
     }
 
     fn deleted_uids(&mut self) -> Result<Vec<Uid>, Error> {
         self.inner.deleted_uids()
     }
 
-    fn expunge_uid(&mut self, uid: Uid) -> Result<(), Error> {
-        self.inner.expunge_uid(uid)
+    fn expunge_uids(&mut self, uids: &[Uid]) -> Result<(), Error> {
+        self.inner.expunge_uids(uids)
     }
 
     fn expunge_all_deleted(&mut self) -> Result<(), Error> {
         self.inner.expunge_all_deleted()
     }
 
-    fn move_to(&mut self, uid: Uid, target: &MailboxName) -> Result<(), Error> {
-        self.inner.move_to(uid, target)
+    fn move_to(&mut self, uids: &[Uid], target: &MailboxName) -> Result<(), Error> {
+        self.inner.move_to(uids, target)
     }
 
     fn find_message_id(&mut self, id: &MessageId) -> Result<Vec<Uid>, Error> {

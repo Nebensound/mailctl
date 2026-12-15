@@ -264,6 +264,22 @@ then has an `error` field).
 Each operation is independent; failures are reported per operation and do not
 stop the rest.
 
+Consecutive `move` operations with the same source folder, target and
+`mark_read` run as one batch of up to 200 mails: one `UID STORE`, one
+`UID MOVE` (or `UID COPY` and one expunge) and one search per step
+instead of one per mail. The safety rules stay per mail: each one is
+identified against its `expect` first and only the mails that match are moved;
+each copy is confirmed in the target by its own `Message-ID`; and without
+UIDPLUS the batch is only expunged if exactly its own mails carry `\Deleted`.
+Mails of one batch that share a `Message-ID` (a CC to yourself and the list
+copy) cannot be told apart by it: they count as moved only when as many new
+copies arrived as there are such mails, otherwise every original stays. A mail
+already marked `\Deleted` is not moved, because its copy would carry the mark
+and the next `EXPUNGE` in the target could remove it. A UID that appears again
+starts a new batch, so the second move sees the first. A mail that fails these
+checks fails alone, a server error fails the whole batch. Results keep the
+order of the plan.
+
 ## Development
 
 Changes follow the organization's

@@ -65,6 +65,12 @@ pub enum Error {
         /// Number of other mails marked `\Deleted`.
         count: usize,
     },
+    /// The mail is already marked `\Deleted`. A copy would carry the mark, and
+    /// the next `EXPUNGE` in the target could remove it, so it is not moved.
+    #[error(
+        "UID {0} is marked deleted, perhaps by an interrupted earlier move; refusing to move it, its copy would carry the mark"
+    )]
+    MarkedDeleted(u32),
     /// The folder does not exist.
     #[error("folder does not exist: {0}")]
     FolderMissing(String),
