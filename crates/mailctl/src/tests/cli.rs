@@ -906,17 +906,21 @@ fn a_broken_attachment_is_reported_and_not_saved() -> Result<(), Error> {
     assert_eq!(at(&v, "/saved/0/path"), "/saved/invoice.xml");
     assert_eq!(at(&v, "/saved/1/path"), "/saved/note.txt");
     assert_eq!(at(&v, "/failed/0/index"), 3);
+    assert_eq!(at(&v, "/failed/1/index"), 4);
+    assert_eq!(at(&v, "/failed/2/index"), 5);
     assert!(
         at(&v, "/failed/0/error")
             .to_string()
             .contains("transfer encoding is broken"),
         "{v}"
     );
-    assert!(
-        !b.created
-            .borrow()
-            .contains_key(Path::new("/saved/broken.pdf"))
-    );
+    for name in ["broken.pdf", "cut.pdf", "cut.txt"] {
+        assert!(
+            !b.created
+                .borrow()
+                .contains_key(&Path::new("/saved").join(name))
+        );
+    }
     // The XML keeps its Latin-1 bytes.
     assert!(
         b.created

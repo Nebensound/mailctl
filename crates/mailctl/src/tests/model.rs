@@ -308,6 +308,18 @@ Content-Disposition: attachment; filename=\"broken.pdf\"\r\n\
 Content-Transfer-Encoding: base64\r\n\
 \r\n\
 JVBE!i0=\r\n\
+--b\r\n\
+Content-Type: application/pdf\r\n\
+Content-Disposition: attachment; filename=\"cut.pdf\"\r\n\
+Content-Transfer-Encoding: base64\r\n\
+\r\n\
+JVBER\r\n\
+--b\r\n\
+Content-Type: text/plain\r\n\
+Content-Disposition: attachment; filename=\"cut.txt\"\r\n\
+Content-Transfer-Encoding: quoted-printable\r\n\
+\r\n\
+EUR=2\r\n\
 --b--\r\n";
 
 #[test]
@@ -330,7 +342,36 @@ fn attachments_keep_their_bytes_and_report_broken_encodings() -> Result<(), Erro
             ),
             Ok(b"M\xfcller, sehr lange Zeile, die umbrochen wird".to_vec()),
             Err("its transfer encoding is broken"),
+            Err("its base64 is invalid or incomplete"),
+            Err("its quoted-printable is invalid or incomplete"),
         ]
     );
     Ok(())
+}
+
+#[test]
+fn base64_must_be_complete() {
+    assert_eq!(decode_base64(b"JVBERi0="), Ok(b"%PDF-".to_vec()));
+    assert_eq!(decode_base64(b"JVBE\r\nRi0"), Ok(b"%PDF-".to_vec()));
+    assert!(decode_base64(b"JVBER").is_err());
+    assert!(decode_base64(b"JVBERi1=").is_err());
+}
+
+#[test]
+fn quoted_printable_escapes_must_be_complete() {
+    for (body, decoded) in [
+        (&b"M=FCller"[..], &b"M\xfcller"[..]),
+        (b"soft=\r\nbreak", b"softbreak"),
+        (b"soft= \t\r\nbreak", b"softbreak"),
+        (b"ends with a soft break=", b"ends with a soft break"),
+    ] {
+        assert_eq!(
+            decode_quoted_printable(body).as_deref(),
+            Ok(decoded),
+            "{body:?}"
+        );
+    }
+    for body in [&b"EUR=2"[..], b"EUR=2 ", b"=G1"] {
+        assert!(decode_quoted_printable(body).is_err(), "{body:?}");
+    }
 }

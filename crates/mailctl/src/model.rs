@@ -1,6 +1,8 @@
 //! Output types and parsing of raw mail data into them.
 
-use mail_parser::decoders::base64::base64_decode;
+use base64::Engine as _;
+use base64::engine::GeneralPurpose;
+use base64::engine::general_purpose::PAD_INDIFFERENT;
 use mail_parser::decoders::quoted_printable::quoted_printable_decode;
 use mail_parser::{Address, Encoding, MessageParser, MessagePart, MimeHeaders};
 use serde::Serialize;
@@ -244,12 +246,52 @@ fn original_content(raw: &[u8], part: &MessagePart<'_>) -> Result<Vec<u8>, &'sta
     raw.get(start..end)
         .ok_or("its position in the mail is out of range")
         .and_then(|body| match part.encoding {
-            Encoding::Base64 => base64_decode(body).ok_or("its base64 is invalid"),
-            Encoding::QuotedPrintable => {
-                quoted_printable_decode(body).ok_or("its quoted-printable is invalid")
-            }
+            Encoding::Base64 => decode_base64(body),
+            Encoding::QuotedPrintable => decode_quoted_printable(body),
             Encoding::None => Ok(body.to_vec()),
         })
+}
+
+/// Base64 as MIME writes it: line breaks are ignored, padding is optional.
+const MIME_BASE64: GeneralPurpose =
+    GeneralPurpose::new(&base64::alphabet::STANDARD, PAD_INDIFFERENT);
+
+/// Decodes a base64 body strictly. The parser's own decoder drops an
+/// incomplete last group, which would save a truncated file as complete.
+fn decode_base64(body: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let text: Vec<u8> = body
+        .iter()
+        .copied()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    MIME_BASE64
+        .decode(text)
+        .map_err(|_| "its base64 is invalid or incomplete")
+}
+
+/// Decodes a quoted-printable body. Every `=` must start a two-digit hex
+/// escape or a soft line break; the parser's decoder accepts an escape cut
+/// off at the end (`=2`) and returns the text before it.
+fn decode_quoted_printable(body: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let complete = body
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| **b == b'=')
+        .all(|(at, _)| {
+            let rest = body.get(at.saturating_add(1)..).unwrap_or_default();
+            let hex = rest
+                .get(..2)
+                .is_some_and(|h| h.iter().all(u8::is_ascii_hexdigit));
+            let soft_break = rest
+                .iter()
+                .find(|b| !matches!(b, b' ' | b'\t'))
+                .is_none_or(|b| matches!(b, b'\r' | b'\n'));
+            hex || soft_break
+        });
+    complete
+        .then(|| quoted_printable_decode(body))
+        .flatten()
+        .ok_or("its quoted-printable is invalid or incomplete")
 }
 
 /// Longest file name, in bytes of UTF-8, that [`file_name`] and
