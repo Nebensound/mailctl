@@ -212,7 +212,7 @@ fn long_multibyte_names_can_be_created_twice() -> Result<(), Error> {
         index: 1,
         name: Some(format!("{}.pdf", "\u{20ac}".repeat(84))),
         mime: "application/pdf".to_owned(),
-        bytes: Vec::new(),
+        content: Ok(Vec::new()),
     };
     let name = crate::model::file_name(&wide);
     for attempt in 1..=2 {

@@ -626,15 +626,16 @@ fn attachments(
         .into_iter()
         .filter(|a| indices.is_empty() || indices.contains(&a.index))
     {
-        match save_new(
-            backend,
-            dir,
-            &model::file_name(&attachment),
-            &attachment.bytes,
-        ) {
-            Ok(path) => saved.push(SavedAttachment {
+        let name = model::file_name(&attachment);
+        let saved_to = attachment
+            .content
+            .as_ref()
+            .map_err(|why| Error::InvalidInput(format!("attachment not saved: {why}")))
+            .and_then(|bytes| save_new(backend, dir, &name, bytes).map(|path| (path, bytes.len())));
+        match saved_to {
+            Ok((path, size)) => saved.push(SavedAttachment {
                 index: attachment.index,
-                size: attachment.bytes.len(),
+                size,
                 name: attachment.name,
                 mime: attachment.mime,
                 path,

@@ -889,3 +889,57 @@ fn attachments_report_bad_input_and_connection_errors() -> Result<(), Error> {
     assert!(b.created.borrow().is_empty());
     Ok(())
 }
+
+#[test]
+fn a_broken_attachment_is_reported_and_not_saved() -> Result<(), Error> {
+    let b = TestBackend::new();
+    if let Some(inbox) = b.store.borrow_mut().folders.get_mut("INBOX") {
+        inbox.push(FakeStore::raw_mail(
+            9,
+            crate::model::tests::ENCODINGS.as_bytes().to_vec(),
+            &[],
+        ));
+    }
+    let args = ["attachments", "-a", "test", "--uid", "9", "--out", "/saved"];
+    let (v, code) = exec(&b, &args)?;
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(at(&v, "/saved/0/path"), "/saved/invoice.xml");
+    assert_eq!(at(&v, "/saved/1/path"), "/saved/note.txt");
+    assert_eq!(at(&v, "/failed/0/index"), 3);
+    assert!(
+        at(&v, "/failed/0/error")
+            .to_string()
+            .contains("transfer encoding is broken"),
+        "{v}"
+    );
+    assert!(
+        !b.created
+            .borrow()
+            .contains_key(Path::new("/saved/broken.pdf"))
+    );
+    // The XML keeps its Latin-1 bytes.
+    assert!(
+        b.created
+            .borrow()
+            .get(Path::new("/saved/invoice.xml"))
+            .is_some_and(|bytes| bytes.windows(2).any(|w| w == b"M\xfc"))
+    );
+    // Only the valid attachment selected: success.
+    let (v, code) = exec(
+        &b,
+        &[
+            "attachments",
+            "-a",
+            "test",
+            "--uid",
+            "9",
+            "--out",
+            "/other",
+            "--index",
+            "1",
+        ],
+    )?;
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(at(&v, "/failed"), &serde_json::json!([]));
+    Ok(())
+}

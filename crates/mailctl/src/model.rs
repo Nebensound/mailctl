@@ -1,6 +1,8 @@
 //! Output types and parsing of raw mail data into them.
 
-use mail_parser::{Address, MessageParser, MimeHeaders};
+use mail_parser::decoders::base64::base64_decode;
+use mail_parser::decoders::quoted_printable::quoted_printable_decode;
+use mail_parser::{Address, Encoding, MessageParser, MessagePart, MimeHeaders};
 use serde::Serialize;
 
 use crate::store::{FLAG_FLAGGED, FLAG_FORWARDED, FLAG_SEEN, RawHeader, RawMessage, has_flag};
@@ -202,12 +204,13 @@ pub struct AttachmentData {
     pub name: Option<String>,
     /// MIME type such as `application/pdf`.
     pub mime: String,
-    /// Decoded content.
-    pub bytes: Vec<u8>,
+    /// The content as sent, with only the transfer encoding (base64 or
+    /// quoted-printable) undone, or why it could not be decoded.
+    pub content: Result<Vec<u8>, &'static str>,
 }
 
-/// The attachments of a complete mail with their decoded content, in the
-/// order of [`MailDetail::attachments`].
+/// The attachments of a complete mail with their content, in the order of
+/// [`MailDetail::attachments`].
 #[must_use]
 pub fn attachments_of(raw: &RawMessage) -> Vec<AttachmentData> {
     let parser = MessageParser::default();
@@ -220,11 +223,33 @@ pub fn attachments_of(raw: &RawMessage) -> Vec<AttachmentData> {
                     index,
                     name: part.attachment_name().map(str::to_owned),
                     mime: mime_of(part.content_type()),
-                    bytes: part.contents().to_vec(),
+                    content: original_content(&raw.body, part),
                 })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The content of a part as the sender wrote it: the raw body with only the
+/// transfer encoding undone. The parser's own content is not used, because
+/// it converts text parts to UTF-8 while a file such as an XML invoice still
+/// declares its original character set. A part whose transfer encoding is
+/// broken is an error, not a file of encoded text.
+fn original_content(raw: &[u8], part: &MessagePart<'_>) -> Result<Vec<u8>, &'static str> {
+    if part.is_encoding_problem {
+        return Err("its transfer encoding is broken");
+    }
+    let start = usize::try_from(part.offset_body).unwrap_or(usize::MAX);
+    let end = usize::try_from(part.offset_end).unwrap_or(usize::MAX);
+    raw.get(start..end)
+        .ok_or("its position in the mail is out of range")
+        .and_then(|body| match part.encoding {
+            Encoding::Base64 => base64_decode(body).ok_or("its base64 is invalid"),
+            Encoding::QuotedPrintable => {
+                quoted_printable_decode(body).ok_or("its quoted-printable is invalid")
+            }
+            Encoding::None => Ok(body.to_vec()),
+        })
 }
 
 /// Longest file name, in bytes of UTF-8, that [`file_name`] and

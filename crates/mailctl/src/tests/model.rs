@@ -167,7 +167,7 @@ fn attachment(index: usize, name: Option<&str>, mime: &str) -> AttachmentData {
         index,
         name: name.map(str::to_owned),
         mime: mime.to_owned(),
-        bytes: Vec::new(),
+        content: Ok(Vec::new()),
     }
 }
 
@@ -183,15 +183,10 @@ fn attachments_come_with_their_content_in_show_order() -> Result<(), Error> {
     let listed = detail_from_message(&raw, 0).attachments;
     assert_eq!(found.len(), listed.len());
     for (data, info) in found.iter().zip(&listed) {
-        assert_eq!(
-            (&data.name, &data.mime, data.bytes.len()),
-            (&info.name, &info.mime, info.size)
-        );
+        assert_eq!((&data.name, &data.mime), (&info.name, &info.mime));
     }
-    assert_eq!(
-        found.first().map(|a| a.bytes.as_slice()),
-        Some(&b"%PDF-"[..])
-    );
+    let contents: Vec<_> = found.iter().map(|a| a.content.clone()).collect();
+    assert_eq!(contents, [Ok(b"%PDF-".to_vec()), Ok(b"x".to_vec())]);
     assert_eq!(found.iter().map(|a| a.index).collect::<Vec<_>>(), [1, 2]);
     assert!(
         attachments_of(&RawMessage {
@@ -281,4 +276,61 @@ fn taken_names_are_numbered() {
     assert_eq!(numbered_name("invoice.pdf", 2), "invoice (2).pdf");
     assert_eq!(numbered_name("README", 3), "README (3)");
     assert_eq!(numbered_name(".pdf", 2), ".pdf (2)");
+}
+
+/// A mail with one attachment per transfer encoding, and one broken.
+pub(crate) const ENCODINGS: &str = "Message-ID: <enc@x>\r\n\
+Subject: Encodings\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"b\"\r\n\
+\r\n\
+--b\r\n\
+Content-Type: text/plain\r\n\
+\r\n\
+See attachments.\r\n\
+--b\r\n\
+Content-Type: text/xml; charset=ISO-8859-1\r\n\
+Content-Disposition: attachment; filename=\"invoice.xml\"\r\n\
+Content-Transfer-Encoding: base64\r\n\
+\r\n\
+PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iSVNPLTg4NTktMSI/Pgo8bmFt\r\n\
+ZT5N/GxsZXI8L25hbWU+Cg==\r\n\
+--b\r\n\
+Content-Type: text/plain; charset=ISO-8859-1\r\n\
+Content-Disposition: attachment; filename=\"note.txt\"\r\n\
+Content-Transfer-Encoding: quoted-printable\r\n\
+\r\n\
+M=FCller, sehr lange Zeile, die umbrochen=\r\n\
+\x20wird\r\n\
+--b\r\n\
+Content-Type: application/pdf\r\n\
+Content-Disposition: attachment; filename=\"broken.pdf\"\r\n\
+Content-Transfer-Encoding: base64\r\n\
+\r\n\
+JVBE!i0=\r\n\
+--b--\r\n";
+
+#[test]
+fn attachments_keep_their_bytes_and_report_broken_encodings() -> Result<(), Error> {
+    let raw = RawMessage {
+        uid: Uid::new(8)?,
+        flags: vec![],
+        size: 1,
+        body: ENCODINGS.as_bytes().to_vec(),
+    };
+    let found = attachments_of(&raw);
+    let contents: Vec<_> = found.iter().map(|a| a.content.clone()).collect();
+    assert_eq!(
+        contents,
+        [
+            // Latin-1 stays Latin-1: 0xFC, not the UTF-8 pair 0xC3 0xBC.
+            Ok(
+                b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n<name>M\xfcller</name>\n"
+                    .to_vec()
+            ),
+            Ok(b"M\xfcller, sehr lange Zeile, die umbrochen wird".to_vec()),
+            Err("its transfer encoding is broken"),
+        ]
+    );
+    Ok(())
 }

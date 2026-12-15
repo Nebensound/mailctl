@@ -221,20 +221,22 @@ storing), `account remove -a NAME [--delete-password]`, and
 | `account discover\|add\|test\|set-access\|set-password\|remove`           | Account setup, see above                 |
 | `allowlist add\|remove ADDRESS`                                           | Forward allow list                       |
 
-`attachments` saves the attachments of one mail, decoded, into `--out`
-(created if missing); `--index` (repeatable, from 1 in the order of `show`)
-picks single ones. It only reads: the folder is opened with `EXAMINE` and
-`\Seen` is not set. File names come from the mail and are untrusted, so only
-their last path component is kept, characters that are not allowed in file
-names are replaced, leading dots are dropped and the name is cut to 200 bytes
-at a character boundary, keeping the extension; without a usable name the file
-is called `attachment-N` with an extension for its type. An existing file is
-never overwritten: a taken name is numbered, as in `invoice (2).pdf`, and the
-number counts toward the 200 bytes. Files are created readable only by the
-owner. The JSON lists each saved file with its path under `saved`. An
-attachment that cannot be saved (a full disk, say) does not stop the others:
-it is listed under `failed` with its index and the error, the command exits
-with 1, and a retry with `--index` for the failed ones duplicates nothing.
+`attachments` saves the attachments of one mail into `--out` (created if
+missing), byte for byte as sent: only the transfer encoding (base64,
+quoted-printable) is undone, so a Latin-1 XML invoice stays Latin-1; `--index`
+(repeatable, from 1 in the order of `show`) picks single ones. It only reads:
+the folder is opened with `EXAMINE` and `\Seen` is not set. File names come
+from the mail and are untrusted, so only their last path component is kept,
+characters that are not allowed in file names are replaced, leading dots are
+dropped and the name is cut to 200 bytes at a character boundary, keeping the
+extension; without a usable name the file is called `attachment-N` with an
+extension for its type. An existing file is never overwritten: a taken name is
+numbered, as in `invoice (2).pdf`, and the number counts toward the 200 bytes.
+Files are created readable only by the owner. The JSON lists each saved file
+with its path under `saved`. An attachment that cannot be saved (broken
+base64, or a full disk) does not stop the others: it is listed under `failed`
+with its index and the error, the command exits with 1, and a retry with
+`--index` for the failed ones duplicates nothing.
 
 ```sh
 mailctl attachments -a icloud --uid 1234 --expect 3f9a1c07b2 --out ~/Belege
