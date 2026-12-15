@@ -152,3 +152,74 @@ fn clock_and_randomness() {
             .is_none()
     );
 }
+
+#[test]
+fn creates_new_files_and_never_overwrites() -> Result<(), Error> {
+    let dir = scratch("create")?;
+    let path = dir.join("out/invoice.pdf");
+    assert!(SystemBackend.create_file(&path, b"%PDF-1")?);
+    assert!(!SystemBackend.create_file(&path, b"other")?);
+    let read = std::fs::read(&path).map_err(|e| Error::Config(e.to_string()))?;
+    assert_eq!(read, b"%PDF-1");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&path)
+            .map_err(|e| Error::Config(e.to_string()))?
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        // A symlink at the name is taken as well; its target stays untouched.
+        let link = dir.join("out/link.pdf");
+        std::os::unix::fs::symlink(&path, &link).map_err(|e| Error::Config(e.to_string()))?;
+        assert!(!SystemBackend.create_file(&link, b"other")?);
+        let read = std::fs::read(&path).map_err(|e| Error::Config(e.to_string()))?;
+        assert_eq!(read, b"%PDF-1");
+    }
+    // A file where the directory should be is an error, not a silent skip.
+    assert!(
+        SystemBackend
+            .create_file(&path.join("x.pdf"), b"x")
+            .is_err()
+    );
+    // So is a name the file system cannot hold.
+    assert!(
+        SystemBackend
+            .create_file(&dir.join("x".repeat(300)), b"x")
+            .is_err()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn a_failed_write_removes_the_partial_file() -> Result<(), Error> {
+    let dir = scratch("partial")?;
+    let path = dir.join("half.pdf");
+    std::fs::write(&path, b"half").map_err(|e| Error::Config(e.to_string()))?;
+    let result = finish_new_file(&path, Err(std::io::Error::other("disk full")));
+    assert!(result.is_err());
+    assert!(!path.exists());
+    assert!(finish_new_file(&path, Ok(()))?);
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn long_multibyte_names_can_be_created_twice() -> Result<(), Error> {
+    let dir = scratch("wide")?;
+    let wide = crate::model::AttachmentData {
+        index: 1,
+        name: Some(format!("{}.pdf", "\u{20ac}".repeat(84))),
+        mime: "application/pdf".to_owned(),
+        content: Ok(Vec::new()),
+    };
+    let name = crate::model::file_name(&wide);
+    for attempt in 1..=2 {
+        let path = dir.join(crate::model::numbered_name(&name, attempt));
+        assert!(SystemBackend.create_file(&path, b"%PDF")?, "{attempt}");
+    }
+    assert_eq!(entries(&dir)?.len(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}

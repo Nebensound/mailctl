@@ -153,6 +153,27 @@ impl Backend for SystemBackend {
         result.map_err(fail)
     }
 
+    fn create_file(&self, path: &Path, bytes: &[u8]) -> Result<bool, Error> {
+        let fail = |e: std::io::Error| Error::InvalidInput(format!("{}: {e}", path.display()));
+        // `create_dir_all` accepts the empty parent of a bare file name.
+        std::fs::create_dir_all(path.parent().unwrap_or(Path::new(""))).map_err(fail)?;
+        let mut options = std::fs::OpenOptions::new();
+        // `create_new` fails on any existing entry, a symlink included, so
+        // nothing is overwritten and no link is followed.
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let mut file = match options.open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+            Err(e) => return Err(fail(e)),
+        };
+        finish_new_file(path, file.write_all(bytes).and_then(|()| file.sync_all()))
+    }
+
     // Coverage: needs an interactive terminal.
     #[cfg_attr(coverage_nightly, coverage(off))]
     fn prompt_line(&self, question: &str, default: Option<&str>) -> Result<Option<String>, Error> {
@@ -253,6 +274,15 @@ impl Backend for SystemBackend {
     fn check_smtp(&self, account: &AccountConfig, secret: &Secret) -> Result<(), Error> {
         SmtpSender::new(account, secret).and_then(|sender| sender.check())
     }
+}
+
+/// The result of writing a newly created file: `true`, or the write error
+/// after removing the partial file (best effort).
+fn finish_new_file(path: &Path, written: std::io::Result<()>) -> Result<bool, Error> {
+    written.map(|()| true).map_err(|e| {
+        let _ = std::fs::remove_file(path);
+        Error::InvalidInput(format!("{}: {e}", path.display()))
+    })
 }
 
 #[cfg(test)]

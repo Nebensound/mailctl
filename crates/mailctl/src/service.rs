@@ -175,6 +175,27 @@ pub fn show(
     Ok(model::detail_from_message(&raw, max_chars))
 }
 
+/// The attachments of one mail with their content, optionally checking its
+/// identity first. Reads only: the folder is opened with `EXAMINE` and the
+/// mail is fetched without setting `\Seen`.
+///
+/// # Errors
+/// [`Error::NotFound`], [`Error::MessageIdMismatch`] or server errors.
+pub fn attachments(
+    store: &mut dyn MailStore,
+    folder: &MailboxName,
+    uid: Uid,
+    expect: Option<&Expect>,
+) -> Result<(MailSummary, Vec<model::AttachmentData>), Error> {
+    store.select_read_only(folder)?;
+    if let Some(expect) = expect {
+        verify(store, uid, expect)?;
+    }
+    let raw = store.message(uid)?.ok_or(Error::NotFound(uid.get()))?;
+    let summary = model::detail_from_message(&raw, 0).summary;
+    Ok((summary, model::attachments_of(&raw)))
+}
+
 /// Marks a mail as read.
 ///
 /// # Errors
